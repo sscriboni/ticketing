@@ -51,6 +51,23 @@
             <h2>Calendario Assenze &mdash; {{ user.nome }} {{ user.cognome }}</h2>
         </div>
 
+        <!-- Avviso Gestione Rapida da Calendario di Reparto -->
+        <div class="alert alert-primary border-primary border-opacity-25 shadow-sm d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 mb-4 p-3">
+            <div class="d-flex align-items-center">
+                <i class="bi bi-calendar3-range text-primary fs-3 me-3 flex-shrink-0"></i>
+                <div>
+                    <h6 class="fw-bold text-primary mb-1">Novità: Gestione rapida da Calendario di Reparto!</h6>
+                    <span class="small text-dark">
+                        Ora puoi visualizzare, inserire, modificare ed eliminare le tue assenze e presenze direttamente nel 
+                        <strong>Calendario di Reparto</strong>, semplicemente cliccando sui giorni della tua riga.
+                    </span>
+                </div>
+            </div>
+            <a href="/assenze-mese" class="btn btn-sm btn-primary text-nowrap fw-bold align-self-start align-self-md-center">
+                <i class="bi bi-arrow-right-circle me-1"></i> Vai a Calendario Reparto
+            </a>
+        </div>
+
         <div class="row gap-4">
             <!-- LISTA ASSENZE -->
             <div class="col-12 col-lg-8">
@@ -265,7 +282,7 @@
         </div>
         <div class="alert alert-info mt-4 small shadow-sm">
             <i class="bi bi-info-circle-fill me-1"></i> <strong>Guida rapida:</strong> Utilizza questo calendario per
-            inserire esclusivamente i giorni di <strong>assenza dal lavoro</strong>. Prima di pianificare un'assenza, consulta il <a href="/admin/report-copertura"
+            inserire esclusivamente i giorni di <strong>assenza dal lavoro</strong>. Ricorda che puoi gestire assenze e presenze anche direttamente dal <a href="/assenze-mese" class="fw-bold text-decoration-underline">Calendario di Reparto</a> cliccando sulla tua riga. Prima di pianificare un'assenza, consulta il <a href="/admin/report-copertura"
                 class="fw-bold text-decoration-underline">Report Copertura Personale</a> per verificare i giorni in cui è possibile assentarsi senza scoprire i servizi assegnati. Per gestire lo smartworking, le presenze presso altre sedi aziendali o la partecipazione a corsi di formazione, utilizza il <a href="/calendario-presenze"
                 class="fw-bold text-decoration-none">Calendario Presenze</a>.
         </div>

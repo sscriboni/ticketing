@@ -36,6 +36,23 @@
             <h2>Calendario Presenze &mdash; {{ user.nome }} {{ user.cognome }}</h2>
         </div>
 
+        <!-- Avviso Gestione Rapida da Calendario di Reparto -->
+        <div class="alert alert-primary border-primary border-opacity-25 shadow-sm d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 mb-4 p-3">
+            <div class="d-flex align-items-center">
+                <i class="bi bi-calendar3-range text-primary fs-3 me-3 flex-shrink-0"></i>
+                <div>
+                    <h6 class="fw-bold text-primary mb-1">Novità: Gestione rapida da Calendario di Reparto!</h6>
+                    <span class="small text-dark">
+                        Ora puoi visualizzare, inserire, modificare ed eliminare le tue presenze e assenze direttamente nel 
+                        <strong>Calendario di Reparto</strong>, semplicemente cliccando sui giorni della tua riga.
+                    </span>
+                </div>
+            </div>
+            <a href="/assenze-mese" class="btn btn-sm btn-primary text-nowrap fw-bold align-self-start align-self-md-center">
+                <i class="bi bi-arrow-right-circle me-1"></i> Vai a Calendario Reparto
+            </a>
+        </div>
+
         <div class="row gap-4">
             <!-- LISTA PRESENZE -->
             <div class="col-12 col-lg-8">
@@ -209,7 +226,7 @@
         <div class="alert alert-info mt-4 small shadow-sm">
             <i class="bi bi-info-circle-fill me-1"></i> <strong>Guida rapida:</strong> Utilizza questo calendario per
             inserire i giorni di **presenza operativa** speciali (smartworking, corsi di formazione, trasferte
-            lavorative o giornate presso altre sedi aziendali). Per inserire giorni di assenza usa il <a
+            lavorative o giornate presso altre sedi aziendali). Ricorda che puoi gestire presenze e assenze anche direttamente dal <a href="/assenze-mese" class="fw-bold text-decoration-underline">Calendario di Reparto</a> cliccando sulla tua riga. Per inserire giorni di assenza usa il <a
                 href="/calendario" class="fw-bold text-decoration-none">Calendario Assenze</a>.
         </div>
     </div>
