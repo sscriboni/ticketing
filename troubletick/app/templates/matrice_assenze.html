@@ -321,7 +321,7 @@
                                        {% else %}cell-absent-altro
                                        {% endif %}
                                    {% else %}cell-presente{% endif %}" 
-                                 {% if is_current_user_row %}onclick="openSegnalazioneModal('{{ cell.date_str }}')"{% endif %}
+                                 {% if is_current_user_row %}onclick="openSegnalazioneModal(this, '{{ cell.date_str }}')"{% endif %}
                                  {% if cell.holiday %} title="{{ cell.holiday }}{% if is_current_user_row %} — Clicca per inserire assenza o presenza{% endif %}"
                                  {% elif cell.is_weekend %} title="{{ cell.weekday_name }}{% if is_current_user_row %} — Clicca per inserire assenza o presenza{% endif %}" 
                                  {% elif cell.absent %}
@@ -333,6 +333,18 @@
                                  {% endif %}
                                  data-is-today="{{ '1' if cell.is_today else '0' }}"
                                  data-is-user-day="{{ '1' if is_current_user_row else '0' }}"
+                                 data-has-assenza="{{ '1' if cell.absent else '0' }}"
+                                 data-assenza-id="{{ cell.assenza_id or '' }}"
+                                 data-assenza-inizio="{{ cell.assenza_data_inizio or '' }}"
+                                 data-assenza-fine="{{ cell.assenza_data_fine or '' }}"
+                                 data-assenza-motivo="{{ cell.motivo or '' }}"
+                                 data-has-presenza="{{ '1' if cell.present else '0' }}"
+                                 data-presenza-id="{{ cell.presenza_id or '' }}"
+                                 data-presenza-inizio="{{ cell.presenza_data_inizio or '' }}"
+                                 data-presenza-fine="{{ cell.presenza_data_fine or '' }}"
+                                 data-presenza-tipo="{{ cell.presenza_tipo or '' }}"
+                                 data-presenza-sede-id="{{ cell.presenza_sede_id or '' }}"
+                                 data-presenza-nota="{{ cell.presenza_nota or '' }}"
                                  data-holiday-weekend-class="{% if cell.holiday %}holiday-cell{% elif cell.is_weekend %}weekend-cell{% endif %}"
                                  data-holiday="{{ '1' if (cell.holiday or cell.is_weekend) else '0' }}"
                                  data-holiday-title="{{ cell.holiday or cell.weekday_name or '' }}"
@@ -458,8 +470,14 @@
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body p-3">
+                    <!-- Info segnalazione esistente (in modalità Modifica) -->
+                    <div id="modalExistingInfo" class="alert alert-warning py-2 px-3 small d-none mb-3">
+                        <i class="bi bi-info-circle-fill me-1"></i>
+                        <span id="modalExistingText"></span>
+                    </div>
+
                     <!-- Selettore Assenza vs Presenza -->
-                    <div class="mb-3">
+                    <div class="mb-3" id="modalTipoSelectorContainer">
                         <label class="form-label fw-bold small text-muted text-uppercase mb-1">Cosa vuoi segnalare?</label>
                         <div class="btn-group w-100" role="group">
                             <input type="radio" class="btn-check" name="modal_tipo_segnalazione" id="modal_tipo_assenza" value="assenza" checked onchange="onTipoSegnalazioneChange('assenza')">
@@ -501,12 +519,19 @@
                             </select>
                             <small class="text-muted d-block mt-1" style="font-size: 0.75rem;">Se non selezionato, verrà registrata come <strong>Assente</strong>.</small>
                         </div>
-                        <div class="d-flex justify-content-end gap-2 pt-2 border-top">
-                            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Annulla</button>
-                            <button type="submit" id="btnSalvaAssenza" class="btn btn-sm btn-danger px-3 fw-bold">
-                                <span class="spinner-border spinner-border-sm d-none me-1" id="spinnerAssenza" role="status"></span>
-                                Salva Assenza
-                            </button>
+                        <div class="d-flex justify-content-between align-items-center pt-2 border-top">
+                            <div>
+                                <button type="button" id="btnEliminaAssenza" class="btn btn-sm btn-outline-danger d-none" onclick="eliminaSegnalazione('assenza')">
+                                    <i class="bi bi-trash3-fill me-1"></i> Elimina Assenza
+                                </button>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Annulla</button>
+                                <button type="submit" id="btnSalvaAssenza" class="btn btn-sm btn-danger px-3 fw-bold">
+                                    <span class="spinner-border spinner-border-sm d-none me-1" id="spinnerAssenza" role="status"></span>
+                                    <span id="btnSalvaAssenzaText">Salva Assenza</span>
+                                </button>
+                            </div>
                         </div>
                     </form>
 
@@ -554,12 +579,19 @@
                             <label class="form-label small fw-bold">Nota <span class="text-muted fw-normal">(opzionale, max 40 car.)</span></label>
                             <input type="text" name="nota" id="presenza_nota" class="form-control form-control-sm" placeholder="es. Cliente X" maxlength="40">
                         </div>
-                        <div class="d-flex justify-content-end gap-2 pt-2 border-top">
-                            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Annulla</button>
-                            <button type="submit" id="btnSalvaPresenza" class="btn btn-sm btn-success px-3 fw-bold">
-                                <span class="spinner-border spinner-border-sm d-none me-1" id="spinnerPresenza" role="status"></span>
-                                Salva Presenza
-                            </button>
+                        <div class="d-flex justify-content-between align-items-center pt-2 border-top">
+                            <div>
+                                <button type="button" id="btnEliminaPresenza" class="btn btn-sm btn-outline-danger d-none" onclick="eliminaSegnalazione('presenza')">
+                                    <i class="bi bi-trash3-fill me-1"></i> Elimina Presenza
+                                </button>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Annulla</button>
+                                <button type="submit" id="btnSalvaPresenza" class="btn btn-sm btn-success px-3 fw-bold">
+                                    <span class="spinner-border spinner-border-sm d-none me-1" id="spinnerPresenza" role="status"></span>
+                                    <span id="btnSalvaPresenzaText">Salva Presenza</span>
+                                </button>
+                            </div>
                         </div>
                     </form>
                 </div>
@@ -641,8 +673,21 @@
  
          
         const userSedeId = {{ user_sede_id|default('null') }};
+        let currentAssenzaId = null;
+        let currentPresenzaId = null;
+        let currentAssenzaDesc = '';
+        let currentPresenzaDesc = '';
 
-        function openSegnalazioneModal(dateStr) {
+        function formatDateDMY(isoStr) {
+            if (!isoStr) return '';
+            try {
+                const parts = isoStr.split('-');
+                if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+            } catch(e) {}
+            return isoStr;
+        }
+
+        function openSegnalazioneModal(cellEl, dateStr) {
             const modalEl = document.getElementById('modalSegnalazione');
             if (!modalEl) return;
             
@@ -651,47 +696,149 @@
             if (alertEl) alertEl.classList.add('d-none');
             const alertText = document.getElementById('modalAlertErrorText');
             if (alertText) alertText.textContent = '';
-            
-            // Imposta date
-            const aInizio = document.getElementById('assenza_data_inizio');
-            const aFine = document.getElementById('assenza_data_fine');
-            const aMotivo = document.getElementById('assenza_motivo');
-            if (aInizio) aInizio.value = dateStr;
-            if (aFine) aFine.value = '';
-            if (aMotivo) aMotivo.value = '';
-            
-            const pInizio = document.getElementById('presenza_data_inizio');
-            const pFine = document.getElementById('presenza_data_fine');
-            const pTipo = document.getElementById('presenza_tipo');
-            const pNota = document.getElementById('presenza_nota');
-            const pSede = document.getElementById('presenza_sede_id');
-            if (pInizio) pInizio.value = dateStr;
-            if (pFine) pFine.value = '';
-            if (pTipo) pTipo.value = '';
-            if (pNota) pNota.value = '';
-            if (pSede && userSedeId) pSede.value = userSedeId;
-            
-            const diversaAlert = document.getElementById('modalSedeDiversaAlert');
-            if (diversaAlert) diversaAlert.classList.add('d-none');
-            
-            // Default ad Assenza
-            const tipoAssenzaRadio = document.getElementById('modal_tipo_assenza');
-            if (tipoAssenzaRadio) tipoAssenzaRadio.checked = true;
-            onTipoSegnalazioneChange('assenza');
-            
-            // Titolo data formattata
-            try {
-                const parts = dateStr.split('-');
-                if (parts.length === 3) {
-                    const labelEl = document.getElementById('modalSegnalazioneLabel');
-                    if (labelEl) {
-                        labelEl.innerHTML = `<i class="bi bi-calendar-plus me-1"></i> Segnala per il ${parts[2]}/${parts[1]}/${parts[0]}`;
-                    }
+
+            const existingInfo = document.getElementById('modalExistingInfo');
+            const existingText = document.getElementById('modalExistingText');
+            if (existingInfo) existingInfo.classList.add('d-none');
+
+            const formAssenza = document.getElementById('formAssenza');
+            const formPresenza = document.getElementById('formPresenza');
+            const btnEliminaAssenza = document.getElementById('btnEliminaAssenza');
+            const btnEliminaPresenza = document.getElementById('btnEliminaPresenza');
+            const btnSalvaAssenzaText = document.getElementById('btnSalvaAssenzaText');
+            const btnSalvaPresenzaText = document.getElementById('btnSalvaPresenzaText');
+            const tipoSelector = document.getElementById('modalTipoSelectorContainer');
+
+            currentAssenzaId = null;
+            currentPresenzaId = null;
+
+            const hasAssenza = cellEl && cellEl.dataset && cellEl.dataset.hasAssenza === '1';
+            const hasPresenza = cellEl && cellEl.dataset && cellEl.dataset.hasPresenza === '1';
+
+            if (hasAssenza) {
+                currentAssenzaId = cellEl.dataset.assenzaId;
+                const aInizio = cellEl.dataset.assenzaInizio || dateStr;
+                const aFine = cellEl.dataset.assenzaFine || aInizio;
+                const motivo = cellEl.dataset.assenzaMotivo || '';
+                currentAssenzaDesc = `${formatDateDMY(aInizio)} - ${formatDateDMY(aFine)} (${motivo || 'Assente'})`;
+
+                // Configura form assenza in modifica
+                formAssenza.action = `/calendario/${currentAssenzaId}/modifica`;
+                document.getElementById('assenza_data_inizio').value = aInizio;
+                document.getElementById('assenza_data_fine').value = aFine;
+                document.getElementById('assenza_motivo').value = (motivo === 'Ferie' || motivo === 'Corsi') ? motivo : '';
+
+                // Aggiorna interfaccia per modifica
+                document.getElementById('modalSegnalazioneLabel').innerHTML = `<i class="bi bi-pencil-square me-1"></i> Modifica Assenza (${formatDateDMY(aInizio)} - ${formatDateDMY(aFine)})`;
+                if (existingInfo) {
+                    existingText.innerHTML = `<strong>Assenza registrata</strong>: periodo dal <strong>${formatDateDMY(aInizio)}</strong> al <strong>${formatDateDMY(aFine)}</strong> (${motivo || 'Assente'}). Puoi modificare il periodo o eliminare l'assenza.`;
+                    existingInfo.className = 'alert alert-warning py-2 px-3 small mb-3';
+                    existingInfo.classList.remove('d-none');
                 }
-            } catch(e) {}
-            
+                if (tipoSelector) tipoSelector.classList.add('d-none');
+                if (btnEliminaAssenza) btnEliminaAssenza.classList.remove('d-none');
+                if (btnSalvaAssenzaText) btnSalvaAssenzaText.textContent = 'Salva Modifiche';
+
+                formAssenza.classList.remove('d-none');
+                formPresenza.classList.add('d-none');
+
+            } else if (hasPresenza) {
+                currentPresenzaId = cellEl.dataset.presenzaId;
+                const pInizio = cellEl.dataset.presenzaInizio || dateStr;
+                const pFine = cellEl.dataset.presenzaFine || pInizio;
+                const pTipo = cellEl.dataset.presenzaTipo || '';
+                const pSedeId = cellEl.dataset.presenzaSedeId || '';
+                const pNota = cellEl.dataset.presenzaNota || '';
+                currentPresenzaDesc = `${formatDateDMY(pInizio)} - ${formatDateDMY(pFine)} (${pTipo})`;
+
+                // Configura form presenza in modifica
+                formPresenza.action = `/calendario-presenze/${currentPresenzaId}/modifica`;
+                document.getElementById('presenza_data_inizio').value = pInizio;
+                document.getElementById('presenza_data_fine').value = pFine;
+                document.getElementById('presenza_tipo').value = pTipo;
+                if (pSedeId) document.getElementById('presenza_sede_id').value = pSedeId;
+                document.getElementById('presenza_nota').value = pNota;
+                checkSedePresenza(document.getElementById('presenza_sede_id'));
+
+                // Aggiorna interfaccia per modifica
+                document.getElementById('modalSegnalazioneLabel').innerHTML = `<i class="bi bi-pencil-square me-1"></i> Modifica Presenza (${formatDateDMY(pInizio)} - ${formatDateDMY(pFine)})`;
+                if (existingInfo) {
+                    existingText.innerHTML = `<strong>Presenza registrata</strong>: periodo dal <strong>${formatDateDMY(pInizio)}</strong> al <strong>${formatDateDMY(pFine)}</strong> in <em>${pTipo}</em>. Puoi modificare i dettagli o eliminare la presenza.`;
+                    existingInfo.className = 'alert alert-info py-2 px-3 small mb-3';
+                    existingInfo.classList.remove('d-none');
+                }
+                if (tipoSelector) tipoSelector.classList.add('d-none');
+                if (btnEliminaPresenza) btnEliminaPresenza.classList.remove('d-none');
+                if (btnSalvaPresenzaText) btnSalvaPresenzaText.textContent = 'Salva Modifiche';
+
+                formAssenza.classList.add('d-none');
+                formPresenza.classList.remove('d-none');
+
+            } else {
+                // Nuova Segnalazione
+                formAssenza.action = '/calendario/nuova';
+                formPresenza.action = '/calendario-presenze/nuova';
+
+                document.getElementById('assenza_data_inizio').value = dateStr;
+                document.getElementById('assenza_data_fine').value = '';
+                document.getElementById('assenza_motivo').value = '';
+
+                document.getElementById('presenza_data_inizio').value = dateStr;
+                document.getElementById('presenza_data_fine').value = '';
+                document.getElementById('presenza_tipo').value = '';
+                document.getElementById('presenza_nota').value = '';
+                if (userSedeId) document.getElementById('presenza_sede_id').value = userSedeId;
+                const diversaAlert = document.getElementById('modalSedeDiversaAlert');
+                if (diversaAlert) diversaAlert.classList.add('d-none');
+
+                document.getElementById('modalSegnalazioneLabel').innerHTML = `<i class="bi bi-calendar-plus me-1"></i> Segnala per il ${formatDateDMY(dateStr)}`;
+                if (tipoSelector) tipoSelector.classList.remove('d-none');
+                if (btnEliminaAssenza) btnEliminaAssenza.classList.add('d-none');
+                if (btnEliminaPresenza) btnEliminaPresenza.classList.add('d-none');
+                if (btnSalvaAssenzaText) btnSalvaAssenzaText.textContent = 'Salva Assenza';
+                if (btnSalvaPresenzaText) btnSalvaPresenzaText.textContent = 'Salva Presenza';
+
+                const tipoAssenzaRadio = document.getElementById('modal_tipo_assenza');
+                if (tipoAssenzaRadio) tipoAssenzaRadio.checked = true;
+                onTipoSegnalazioneChange('assenza');
+            }
+
             const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl);
             bsModal.show();
+        }
+
+        async function eliminaSegnalazione(tipo) {
+            const id = (tipo === 'assenza') ? currentAssenzaId : currentPresenzaId;
+            const desc = (tipo === 'assenza') ? currentAssenzaDesc : currentPresenzaDesc;
+            const label = (tipo === 'assenza') ? 'l\'assenza' : 'la presenza';
+            if (!id) return;
+
+            if (!confirm(`Sei sicuro di voler eliminare ${label} per il periodo:\n${desc}?`)) {
+                return;
+            }
+
+            const url = (tipo === 'assenza') ? `/calendario/${id}/elimina` : `/calendario-presenze/${id}/elimina`;
+            const btn = (tipo === 'assenza') ? document.getElementById('btnEliminaAssenza') : document.getElementById('btnEliminaPresenza');
+            if (btn) btn.disabled = true;
+
+            try {
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json'
+                    }
+                });
+                if (resp.ok) {
+                    window.location.reload();
+                } else {
+                    alert('Si è verificato un errore durante l\'eliminazione.');
+                    if (btn) btn.disabled = false;
+                }
+            } catch(e) {
+                alert('Errore di comunicazione con il server. Riprova.');
+                if (btn) btn.disabled = false;
+            }
         }
 
         function onTipoSegnalazioneChange(tipo) {

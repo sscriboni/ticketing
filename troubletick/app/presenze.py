@@ -283,6 +283,7 @@ def nuova_presenza(
 def elimina_presenza(r: Request, presenza_id: int):
     if "user" not in r.session: return RedirectResponse(url="/login")
     user = r.session.get("user")
+    is_ajax = r.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in r.headers.get("accept", "")
     
     with engine.begin() as c:
         if user.get("ruolo") == "admin":
@@ -290,7 +291,71 @@ def elimina_presenza(r: Request, presenza_id: int):
         else:
             c.execute(text("DELETE FROM presenze WHERE presenza_id = :id AND user_id = :uid"), {"id": presenza_id, "uid": user.get("id")})
             
+    if is_ajax:
+        return JSONResponse({"ok": True})
     return RedirectResponse(url="/calendario-presenze", status_code=303)
+
+@router.post("/calendario-presenze/{presenza_id}/modifica")
+def modifica_presenza(
+    r: Request,
+    presenza_id: int,
+    data_inizio: str = Form(...),
+    data_fine: str = Form(""),
+    tipo: str = Form(...),
+    sede_id: typing.Optional[int] = Form(None),
+    nota: str = Form(""),
+    return_url: typing.Optional[str] = Form(None)
+):
+    if "user" not in r.session: return RedirectResponse(url="/login")
+    user = r.session.get("user")
+    is_ajax = r.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in r.headers.get("accept", "")
+
+    if user.get("ruolo") == "admin":
+        error_msg = "Gli amministratori non possono modificare presenze."
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=403)
+        return RedirectResponse(url=f"/calendario-presenze?error={urllib.parse.quote(error_msg)}", status_code=303)
+
+    uid = user.get("id")
+    if not data_fine or not data_fine.strip():
+        data_fine = data_inizio
+
+    if data_fine < data_inizio:
+        error_msg = "La data di fine non può essere precedente alla data di inizio."
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=400)
+        redirect_target = return_url or "/calendario-presenze"
+        sep = "&" if "?" in redirect_target else "?"
+        return RedirectResponse(url=f"{redirect_target}{sep}error={urllib.parse.quote(error_msg)}", status_code=303)
+
+    if not sede_id or sede_id <= 0:
+        with engine.connect() as c:
+            u_row = c.execute(text("SELECT sede_id FROM users WHERE user_id = :uid"), {"uid": uid}).mappings().first()
+            if u_row and u_row.get("sede_id"):
+                sede_id = u_row.get("sede_id")
+            else:
+                sede_id = None
+
+    if not sede_id:
+        error_msg = "Selezionare una sede di presenza valida."
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=400)
+        redirect_target = return_url or "/calendario-presenze"
+        sep = "&" if "?" in redirect_target else "?"
+        return RedirectResponse(url=f"{redirect_target}{sep}error={urllib.parse.quote(error_msg)}", status_code=303)
+
+    nota = (nota or "").strip()[:40]
+
+    with engine.begin() as c:
+        c.execute(text("""
+            UPDATE presenze 
+            SET data_inizio = :di, data_fine = :df, tipo = :t, nota = :n, sede_id = :sid
+            WHERE presenza_id = :id AND user_id = :uid
+        """), {"id": presenza_id, "uid": uid, "di": data_inizio, "df": data_fine, "t": tipo, "n": nota, "sid": sede_id})
+
+    if is_ajax:
+        return JSONResponse({"ok": True})
+    return RedirectResponse(url=return_url or "/calendario-presenze", status_code=303)
 
 @router.post("/calendario/nuova")
 def nuova_assenza(
@@ -471,12 +536,97 @@ def nuova_assenza(
 def elimina_assenza(r: Request, assenza_id: int):
     if "user" not in r.session: return RedirectResponse(url="/login")
     user = r.session.get("user")
+    is_ajax = r.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in r.headers.get("accept", "")
     with engine.begin() as c:
         if user.get("ruolo") == "admin":
             c.execute(text("DELETE FROM assenze WHERE assenza_id = :id"), {"id": assenza_id})
         else:
             c.execute(text("DELETE FROM assenze WHERE assenza_id = :id AND user_id = :uid"), {"id": assenza_id, "uid": user.get("id")})
+    if is_ajax:
+        return JSONResponse({"ok": True})
     return RedirectResponse(url="/calendario", status_code=303)
+
+@router.post("/calendario/{assenza_id}/modifica")
+def modifica_assenza(
+    r: Request,
+    assenza_id: int,
+    data_inizio: str = Form(...),
+    data_fine: str = Form(""),
+    motivo: str = Form(""),
+    return_url: typing.Optional[str] = Form(None)
+):
+    if "user" not in r.session: return RedirectResponse(url="/login")
+    user = r.session.get("user")
+    is_ajax = r.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in r.headers.get("accept", "")
+
+    if user.get("ruolo") == "admin":
+        error_msg = "Gli amministratori non possono modificare assenze."
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=403)
+        return RedirectResponse(url=f"/calendario?error={urllib.parse.quote(error_msg)}", status_code=303)
+
+    uid = user.get("id")
+    if not data_fine or not data_fine.strip():
+        data_fine = data_inizio
+
+    if data_fine < data_inizio:
+        error_msg = "La data di fine non può essere precedente alla data di inizio."
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=400)
+        redirect_target = return_url or "/calendario"
+        sep = "&" if "?" in redirect_target else "?"
+        return RedirectResponse(url=f"{redirect_target}{sep}error={urllib.parse.quote(error_msg)}", status_code=303)
+
+    # Controllo turni reperibilità: blocca se confligge con turni di reperibilità
+    with engine.connect() as c_check:
+        rep_turni = c_check.execute(text("""
+            SELECT ra.data, ra.ordine_turno, r.nome AS reparto_nome
+            FROM reperibilita_assegnazioni ra
+            LEFT JOIN reparti r ON ra.reparto_id = r.reparto_id
+            WHERE ra.user_id = :uid 
+              AND ra.data >= :di 
+              AND ra.data <= :df
+            ORDER BY ra.data, ra.ordine_turno
+        """), {"uid": uid, "di": data_inizio, "df": data_fine}).mappings().all()
+
+    if rep_turni:
+        giorni_conflitto = []
+        for t in rep_turni:
+            try:
+                d_fmt = datetime.strptime(t["data"], "%Y-%m-%d").strftime("%d/%m/%Y")
+            except Exception:
+                d_fmt = t["data"]
+            rep_info = f" ({t['reparto_nome']})" if t.get("reparto_nome") else ""
+            item = f"{d_fmt}{rep_info}"
+            if item not in giorni_conflitto:
+                giorni_conflitto.append(item)
+        
+        giorni_str = ", ".join(giorni_conflitto)
+        if len(giorni_conflitto) == 1:
+            error_msg = f"Impossibile modificare l'assenza: risulti assegnato a un turno di reperibilità il {giorni_str}. Riassegna o cancella prima il turno di reperibilità."
+        else:
+            error_msg = f"Impossibile modificare l'assenza: risulti assegnato a turni di reperibilità nelle seguenti date: {giorni_str}. Riassegna o cancella prima i turni di reperibilità."
+            
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=400)
+        redirect_target = return_url or "/calendario"
+        sep = "&" if "?" in redirect_target else "?"
+        return RedirectResponse(url=f"{redirect_target}{sep}error={urllib.parse.quote(error_msg)}", status_code=303)
+
+    motivo = (motivo or "").strip()
+    if not motivo:
+        motivo = "Assente"
+
+    with engine.begin() as c:
+        c.execute(text("""
+            UPDATE assenze 
+            SET data_inizio = :di, data_fine = :df, motivo = :m
+            WHERE assenza_id = :id AND user_id = :uid
+        """), {"id": assenza_id, "uid": uid, "di": data_inizio, "df": data_fine, "m": motivo})
+
+    if is_ajax:
+        return JSONResponse({"ok": True})
+    return RedirectResponse(url=return_url or "/calendario", status_code=303)
 
 @router.get("/calendario/stampa", response_class=HTMLResponse)
 def calendario_stampa(r: Request, anno: int = None, user_id: int = None):
@@ -884,14 +1034,14 @@ def assenze_mese(r: Request, mese: int = None, anno: int = None, reparto_id: int
         """), {"start": first_day_of_month.isoformat(), "end": last_day_of_month.isoformat()}).mappings().all()
         
         assenze_list = c.execute(text("""
-            SELECT a.user_id, a.data_inizio, a.data_fine, a.motivo
+            SELECT a.assenza_id, a.user_id, a.data_inizio, a.data_fine, a.motivo
             FROM assenze a
             JOIN users u ON a.user_id = u.user_id
             WHERE u.reparto_id = :rid AND a.data_inizio <= :end AND a.data_fine >= :start
         """), {"rid": reparto_id, "start": first_day_of_month.isoformat(), "end": last_day_of_month.isoformat()}).mappings().all()
 
         presenze_list = c.execute(text("""
-            SELECT p.user_id, p.data_inizio, p.data_fine, p.tipo, p.nota,
+            SELECT p.presenza_id, p.user_id, p.data_inizio, p.data_fine, p.tipo, p.nota,
                    p.sede_id, s.nome as sede_nome, u.sede_id as user_sede_id, su.nome as user_sede_nome
             FROM presenze p
             JOIN users u ON p.user_id = u.user_id
@@ -1012,10 +1162,17 @@ def assenze_mese(r: Request, mese: int = None, anno: int = None, reparto_id: int
                     "day_num": day_num,
                     "date_str": d_str,
                     "absent": is_absent,
+                    "assenza_id": absent_record["assenza_id"] if is_absent else None,
+                    "assenza_data_inizio": absent_record["data_inizio"] if is_absent else None,
+                    "assenza_data_fine": absent_record["data_fine"] if is_absent else None,
                     "motivo": motivo,
                     "present": is_present,
+                    "presenza_id": presence_record["presenza_id"] if is_present else None,
+                    "presenza_data_inizio": presence_record["data_inizio"] if is_present else None,
+                    "presenza_data_fine": presence_record["data_fine"] if is_present else None,
                     "presenza_tipo": presenza_tipo,
                     "presenza_nota": presenza_nota,
+                    "presenza_sede_id": presence_record["sede_id"] if is_present else None,
                     "presenza_sede_nome": presenza_sede_nome,
                     "presenza_fuori_sede": presenza_fuori_sede,
                     "holiday": holiday,
