@@ -155,6 +155,21 @@
             font-weight: bold;
             cursor: pointer;
         }
+
+        /* Riga operatore connesso e celle interattive */
+        .table-user-row {
+            background-color: rgba(13, 110, 253, 0.03);
+        }
+
+        .clickable-user-day {
+            cursor: pointer !important;
+            transition: background-color 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .clickable-user-day:hover {
+            box-shadow: inset 0 0 0 2px #0d6efd !important;
+            filter: brightness(0.93);
+        }
     </style>
 </head>
 
@@ -260,10 +275,16 @@
                     </thead>
                     <tbody>
                         {% for row in matrix %}
-                        <tr>
+                        {% set is_current_user_row = (user.ruolo != 'admin' and row.operator_id == user.id) %}
+                        <tr {% if is_current_user_row %}class="table-user-row"{% endif %}>
                             <td class="operator-col">
                                 <div class="d-flex align-items-center justify-content-between">
-                                    <span class="text-truncate" title="{{ row.operator_nome }}"><strong>{{ row.operator_nome }}</strong></span>
+                                    <span class="text-truncate" title="{{ row.operator_nome }}">
+                                        <strong>{{ row.operator_nome }}</strong>
+                                        {% if is_current_user_row %}
+                                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1" style="font-size: 0.65rem;">Tu</span>
+                                        {% endif %}
+                                    </span>
                                     {% if row.is_absent_today %}
                                     <span class="badge bg-danger-subtle text-danger border border-danger-subtle ms-1 px-1.5 py-0.5" 
                                           title="Assente oggi{% if row.today_absent_motivo %}: {{ row.today_absent_motivo }}{% endif %}" 
@@ -286,6 +307,7 @@
                             </td>
                             {% for cell in row.giorni_stato %}
                             <td class="{% if cell.is_today %}today-cell{% endif %}
+                                   {% if is_current_user_row %}clickable-user-day{% endif %}
                                    {% if cell.holiday %}holiday-cell{% elif cell.is_weekend %}weekend-cell{% endif %} 
                                    {% if cell.holiday or cell.is_weekend %}
                                    {% elif cell.absent %}cell-absent
@@ -298,12 +320,19 @@
                                        {% elif cell.presenza_tipo == 'assenza parziale' %}cell-presenza-parziale
                                        {% else %}cell-absent-altro
                                        {% endif %}
-                                   {% else %}cell-presente{% endif %}" {% if cell.holiday %} title="{{ cell.holiday }}"
-                                 {% elif cell.is_weekend %} title="{{ cell.weekday_name }}" {% elif cell.absent %}
-                                 title="{{ row.operator_nome }}: Assente"
+                                   {% else %}cell-presente{% endif %}" 
+                                 {% if is_current_user_row %}onclick="openSegnalazioneModal('{{ cell.date_str }}')"{% endif %}
+                                 {% if cell.holiday %} title="{{ cell.holiday }}{% if is_current_user_row %} — Clicca per inserire assenza o presenza{% endif %}"
+                                 {% elif cell.is_weekend %} title="{{ cell.weekday_name }}{% if is_current_user_row %} — Clicca per inserire assenza o presenza{% endif %}" 
+                                 {% elif cell.absent %}
+                                 title="{{ row.operator_nome }}: Assente{% if is_current_user_row %} — Clicca per inserire nuova assenza o presenza{% endif %}"
                                  {% elif cell.present %}
-                                 title="{{ row.operator_nome }}: Presente in {{ cell.presenza_tipo|title }}{% if cell.presenza_sede_nome %} (Sede: {{ cell.presenza_sede_nome }}{% if cell.presenza_fuori_sede %} - Fuori sede assegnata{% endif %}){% endif %}{% if cell.presenza_nota %} - NOTA: {{ cell.presenza_nota }}{% endif %}"
+                                 title="{{ row.operator_nome }}: Presente in {{ cell.presenza_tipo|title }}{% if cell.presenza_sede_nome %} (Sede: {{ cell.presenza_sede_nome }}{% if cell.presenza_fuori_sede %} - Fuori sede assegnata{% endif %}){% endif %}{% if cell.presenza_nota %} - NOTA: {{ cell.presenza_nota }}{% endif %}{% if is_current_user_row %} — Clicca per inserire nuova assenza o presenza{% endif %}"
+                                 {% else %}
+                                 {% if is_current_user_row %}title="Clicca per inserire assenza o presenza per questo giorno"{% endif %}
                                  {% endif %}
+                                 data-is-today="{{ '1' if cell.is_today else '0' }}"
+                                 data-is-user-day="{{ '1' if is_current_user_row else '0' }}"
                                  data-holiday-weekend-class="{% if cell.holiday %}holiday-cell{% elif cell.is_weekend %}weekend-cell{% endif %}"
                                  data-holiday="{{ '1' if (cell.holiday or cell.is_weekend) else '0' }}"
                                  data-holiday-title="{{ cell.holiday or cell.weekday_name or '' }}"
@@ -405,10 +434,141 @@
                          class="text-muted">Festività</small></div>
              </div>
          </div>
+         {% if user.ruolo != 'admin' %}
+         <div class="alert alert-info mt-3 py-2 px-3 small shadow-sm d-flex align-items-center">
+             <i class="bi bi-info-circle-fill fs-5 text-primary me-2"></i>
+             <div>
+                 <strong>Inserimento rapido:</strong> Clicca su un giorno della tua riga (evidenziata con il badge <span class="badge bg-primary-subtle text-primary border border-primary-subtle py-0 px-1">Tu</span>) per inserire velocemente un'assenza o una presenza.
+             </div>
+         </div>
+         {% endif %}
          {% endif %}
      </div>
  
-     <script>
+     
+    <!-- Modal Inserimento Rapido Assenza / Presenza -->
+    {% if user.ruolo != 'admin' %}
+    <div class="modal fade" id="modalSegnalazione" tabindex="-1" aria-labelledby="modalSegnalazioneLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content shadow border-0">
+                <div class="modal-header bg-primary text-white py-2 px-3">
+                    <h6 class="modal-title fw-bold" id="modalSegnalazioneLabel">
+                        <i class="bi bi-calendar-plus me-1"></i> Segnala Assenza o Presenza
+                    </h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-3">
+                    <!-- Selettore Assenza vs Presenza -->
+                    <div class="mb-3">
+                        <label class="form-label fw-bold small text-muted text-uppercase mb-1">Cosa vuoi segnalare?</label>
+                        <div class="btn-group w-100" role="group">
+                            <input type="radio" class="btn-check" name="modal_tipo_segnalazione" id="modal_tipo_assenza" value="assenza" checked onchange="onTipoSegnalazioneChange('assenza')">
+                            <label class="btn btn-outline-danger fw-bold py-2" for="modal_tipo_assenza">
+                                <i class="bi bi-person-x-fill me-1"></i> Assenza
+                            </label>
+
+                            <input type="radio" class="btn-check" name="modal_tipo_segnalazione" id="modal_tipo_presenza" value="presenza" onchange="onTipoSegnalazioneChange('presenza')">
+                            <label class="btn btn-outline-success fw-bold py-2" for="modal_tipo_presenza">
+                                <i class="bi bi-person-check-fill me-1"></i> Presenza
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Alert di errore dinamico -->
+                    <div id="modalAlertError" class="alert alert-danger py-2 px-3 small d-none" role="alert">
+                        <i class="bi bi-exclamation-triangle-fill me-1"></i> <span id="modalAlertErrorText"></span>
+                    </div>
+
+                    <!-- Form Assenza -->
+                    <form id="formAssenza" method="post" action="/calendario/nuova" onsubmit="submitSegnalazione(event, 'assenza')">
+                        <input type="hidden" name="return_url" value="/assenze-mese?mese={{ mese }}&anno={{ anno }}{% if reparto_id %}&reparto_id={{ reparto_id }}{% endif %}{% if sede_id %}&sede_id={{ sede_id }}{% endif %}{% if tag_id %}&tag_id={{ tag_id }}{% endif %}">
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="form-label small fw-bold">Data Inizio <span class="text-danger">*</span></label>
+                                <input type="date" name="data_inizio" id="assenza_data_inizio" class="form-control form-control-sm" required>
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small fw-bold">Data Fine <span class="text-muted fw-normal">(opzionale)</span></label>
+                                <input type="date" name="data_fine" id="assenza_data_fine" class="form-control form-control-sm">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-bold">Tipo Assenza <span class="text-muted fw-normal">(opzionale)</span></label>
+                            <select name="motivo" id="assenza_motivo" class="form-select form-select-sm">
+                                <option value="">-- Seleziona tipo (opzionale) --</option>
+                                <option value="Ferie">Ferie</option>
+                                <option value="Corsi">Corsi</option>
+                            </select>
+                            <small class="text-muted d-block mt-1" style="font-size: 0.75rem;">Se non selezionato, verrà registrata come <strong>Assente</strong>.</small>
+                        </div>
+                        <div class="d-flex justify-content-end gap-2 pt-2 border-top">
+                            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Annulla</button>
+                            <button type="submit" id="btnSalvaAssenza" class="btn btn-sm btn-danger px-3 fw-bold">
+                                <span class="spinner-border spinner-border-sm d-none me-1" id="spinnerAssenza" role="status"></span>
+                                Salva Assenza
+                            </button>
+                        </div>
+                    </form>
+
+                    <!-- Form Presenza -->
+                    <form id="formPresenza" method="post" action="/calendario-presenze/nuova" class="d-none" onsubmit="submitSegnalazione(event, 'presenza')">
+                        <input type="hidden" name="return_url" value="/assenze-mese?mese={{ mese }}&anno={{ anno }}{% if reparto_id %}&reparto_id={{ reparto_id }}{% endif %}{% if sede_id %}&sede_id={{ sede_id }}{% endif %}{% if tag_id %}&tag_id={{ tag_id }}{% endif %}">
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="form-label small fw-bold">Data Inizio <span class="text-danger">*</span></label>
+                                <input type="date" name="data_inizio" id="presenza_data_inizio" class="form-control form-control-sm" required>
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small fw-bold">Data Fine <span class="text-muted fw-normal">(opzionale)</span></label>
+                                <input type="date" name="data_fine" id="presenza_data_fine" class="form-control form-control-sm">
+                            </div>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small fw-bold">Tipo Presenza <span class="text-danger">*</span></label>
+                            <select name="tipo" id="presenza_tipo" class="form-select form-select-sm" required>
+                                <option value="">-- Seleziona tipo --</option>
+                                <option value="smartwork">Smartwork</option>
+                                <option value="corsi">Corsi</option>
+                                <option value="trasferta">Trasferta</option>
+                                <option value="presente 1/2 gg">Presente 1/2 gg</option>
+                                <option value="assenza parziale">Assenza Parziale</option>
+                            </select>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small fw-bold">Sede di Presenza <span class="text-danger">*</span></label>
+                            <select name="sede_id" id="presenza_sede_id" class="form-select form-select-sm" required onchange="checkSedePresenza(this)">
+                                {% if not user_sede_id %}
+                                <option value="" selected disabled>-- Seleziona sede --</option>
+                                {% endif %}
+                                {% for s in sedi_list %}
+                                <option value="{{ s.sede_id }}" {% if user_sede_id and s.sede_id == user_sede_id %}selected{% endif %}>
+                                    {{ s.nome }}{% if user_sede_id and s.sede_id == user_sede_id %} (Tua sede assegnata){% endif %}
+                                </option>
+                                {% endfor %}
+                            </select>
+                            <div id="modalSedeDiversaAlert" class="small mt-1 text-warning-emphasis d-none" style="font-size: 0.75rem;">
+                                <i class="bi bi-exclamation-triangle-fill text-warning me-1"></i> Hai selezionato una sede diversa da quella assegnata al tuo profilo.
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-bold">Nota <span class="text-muted fw-normal">(opzionale, max 40 car.)</span></label>
+                            <input type="text" name="nota" id="presenza_nota" class="form-control form-control-sm" placeholder="es. Cliente X" maxlength="40">
+                        </div>
+                        <div class="d-flex justify-content-end gap-2 pt-2 border-top">
+                            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Annulla</button>
+                            <button type="submit" id="btnSalvaPresenza" class="btn btn-sm btn-success px-3 fw-bold">
+                                <span class="spinner-border spinner-border-sm d-none me-1" id="spinnerPresenza" role="status"></span>
+                                Salva Presenza
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <script>
          function changeReparto(selectElement) {
              const val = selectElement.value;
              const urlParams = new URLSearchParams(window.location.search);
@@ -453,7 +613,10 @@
                      const isPresent = td.dataset.present === '1' && !isHoliday;
  
                      // Clear current classes and text
-                     td.className = isHolidayWeekend + ' cell-presente';
+                    let baseClass = (isHolidayWeekend ? isHolidayWeekend + ' ' : '') + 'cell-presente';
+                    if (td.dataset.isToday === '1') baseClass += ' today-cell';
+                    if (td.dataset.isUserDay === '1') baseClass += ' clickable-user-day';
+                    td.className = baseClass;
                      td.textContent = '';
                      td.removeAttribute('title');
  
@@ -476,7 +639,146 @@
          }
 
  
-         document.addEventListener("DOMContentLoaded", function() {
+         
+        const userSedeId = {{ user_sede_id|default('null') }};
+
+        function openSegnalazioneModal(dateStr) {
+            const modalEl = document.getElementById('modalSegnalazione');
+            if (!modalEl) return;
+            
+            // Reset errori
+            const alertEl = document.getElementById('modalAlertError');
+            if (alertEl) alertEl.classList.add('d-none');
+            const alertText = document.getElementById('modalAlertErrorText');
+            if (alertText) alertText.textContent = '';
+            
+            // Imposta date
+            const aInizio = document.getElementById('assenza_data_inizio');
+            const aFine = document.getElementById('assenza_data_fine');
+            const aMotivo = document.getElementById('assenza_motivo');
+            if (aInizio) aInizio.value = dateStr;
+            if (aFine) aFine.value = '';
+            if (aMotivo) aMotivo.value = '';
+            
+            const pInizio = document.getElementById('presenza_data_inizio');
+            const pFine = document.getElementById('presenza_data_fine');
+            const pTipo = document.getElementById('presenza_tipo');
+            const pNota = document.getElementById('presenza_nota');
+            const pSede = document.getElementById('presenza_sede_id');
+            if (pInizio) pInizio.value = dateStr;
+            if (pFine) pFine.value = '';
+            if (pTipo) pTipo.value = '';
+            if (pNota) pNota.value = '';
+            if (pSede && userSedeId) pSede.value = userSedeId;
+            
+            const diversaAlert = document.getElementById('modalSedeDiversaAlert');
+            if (diversaAlert) diversaAlert.classList.add('d-none');
+            
+            // Default ad Assenza
+            const tipoAssenzaRadio = document.getElementById('modal_tipo_assenza');
+            if (tipoAssenzaRadio) tipoAssenzaRadio.checked = true;
+            onTipoSegnalazioneChange('assenza');
+            
+            // Titolo data formattata
+            try {
+                const parts = dateStr.split('-');
+                if (parts.length === 3) {
+                    const labelEl = document.getElementById('modalSegnalazioneLabel');
+                    if (labelEl) {
+                        labelEl.innerHTML = `<i class="bi bi-calendar-plus me-1"></i> Segnala per il ${parts[2]}/${parts[1]}/${parts[0]}`;
+                    }
+                }
+            } catch(e) {}
+            
+            const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl);
+            bsModal.show();
+        }
+
+        function onTipoSegnalazioneChange(tipo) {
+            const alertEl = document.getElementById('modalAlertError');
+            if (alertEl) alertEl.classList.add('d-none');
+            
+            const formAssenza = document.getElementById('formAssenza');
+            const formPresenza = document.getElementById('formPresenza');
+            if (!formAssenza || !formPresenza) return;
+            
+            if (tipo === 'assenza') {
+                formAssenza.classList.remove('d-none');
+                formPresenza.classList.add('d-none');
+                const pInizio = document.getElementById('presenza_data_inizio');
+                const pFine = document.getElementById('presenza_data_fine');
+                const aInizio = document.getElementById('assenza_data_inizio');
+                const aFine = document.getElementById('assenza_data_fine');
+                if (pInizio && aInizio && pInizio.value) aInizio.value = pInizio.value;
+                if (pFine && aFine && pFine.value) aFine.value = pFine.value;
+            } else {
+                formAssenza.classList.add('d-none');
+                formPresenza.classList.remove('d-none');
+                const aInizio = document.getElementById('assenza_data_inizio');
+                const aFine = document.getElementById('assenza_data_fine');
+                const pInizio = document.getElementById('presenza_data_inizio');
+                const pFine = document.getElementById('presenza_data_fine');
+                if (aInizio && pInizio && aInizio.value) pInizio.value = aInizio.value;
+                if (aFine && pFine && aFine.value) pFine.value = aFine.value;
+            }
+        }
+
+        function checkSedePresenza(selectEl) {
+            const alertDiv = document.getElementById('modalSedeDiversaAlert');
+            if (!alertDiv) return;
+            if (userSedeId && selectEl.value && parseInt(selectEl.value) !== parseInt(userSedeId)) {
+                alertDiv.classList.remove('d-none');
+            } else {
+                alertDiv.classList.add('d-none');
+            }
+        }
+
+        async function submitSegnalazione(event, tipo) {
+            event.preventDefault();
+            const form = (tipo === 'assenza') ? document.getElementById('formAssenza') : document.getElementById('formPresenza');
+            const btn = (tipo === 'assenza') ? document.getElementById('btnSalvaAssenza') : document.getElementById('btnSalvaPresenza');
+            const spinner = (tipo === 'assenza') ? document.getElementById('spinnerAssenza') : document.getElementById('spinnerPresenza');
+            const alertEl = document.getElementById('modalAlertError');
+            const alertText = document.getElementById('modalAlertErrorText');
+            
+            if (alertEl) alertEl.classList.add('d-none');
+            if (btn) btn.disabled = true;
+            if (spinner) spinner.classList.remove('d-none');
+            
+            try {
+                const formData = new FormData(form);
+                const resp = await fetch(form.action, {
+                    method: 'POST',
+                    body: formData,
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json'
+                    }
+                });
+                
+                let result = null;
+                try {
+                    result = await resp.json();
+                } catch(e) {}
+                
+                if (resp.ok && result && result.ok) {
+                    window.location.reload();
+                } else {
+                    const errorMsg = (result && result.error) ? result.error : 'Si è verificato un errore durante il salvataggio.';
+                    if (alertText) alertText.textContent = errorMsg;
+                    if (alertEl) alertEl.classList.remove('d-none');
+                    if (btn) btn.disabled = false;
+                    if (spinner) spinner.classList.add('d-none');
+                }
+            } catch(err) {
+                if (alertText) alertText.textContent = 'Errore di comunicazione con il server. Riprova.';
+                if (alertEl) alertEl.classList.remove('d-none');
+                if (btn) btn.disabled = false;
+                if (spinner) spinner.classList.add('d-none');
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", function() {
              var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
              tooltipTriggerList.map(function (tooltipTriggerEl) {
                  return new bootstrap.Tooltip(tooltipTriggerEl);

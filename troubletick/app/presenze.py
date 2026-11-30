@@ -4,7 +4,7 @@ import calendar
 import urllib.parse
 import re
 from fastapi import APIRouter, Request, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from sqlalchemy import text
 from core import CFG, templates, engine
 
@@ -214,10 +214,20 @@ def nuova_presenza(
     data_fine: str = Form(""), 
     tipo: str = Form(...), 
     sede_id: typing.Optional[int] = Form(None),
-    nota: str = Form("")
+    nota: str = Form(""),
+    return_url: typing.Optional[str] = Form(None)
 ):
     if "user" not in r.session: return RedirectResponse(url="/login")
     user = r.session.get("user")
+    is_ajax = r.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in r.headers.get("accept", "")
+
+    # Gli amministratori non possono inserire presenze
+    if user.get("ruolo") == "admin":
+        error_msg = "Gli amministratori non possono inserire presenze."
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=403)
+        return RedirectResponse(url=f"/calendario-presenze?error={urllib.parse.quote(error_msg)}", status_code=303)
+
     uid = user.get("id")
     if not data_fine or not data_fine.strip():
         data_fine = data_inizio
@@ -225,7 +235,19 @@ def nuova_presenza(
     today_str = datetime.now().strftime("%Y-%m-%d")
     if data_inizio < today_str or data_fine < today_str:
         error_msg = "Non è possibile inserire presenze nel passato."
-        return RedirectResponse(url=f"/calendario-presenze?error={urllib.parse.quote(error_msg)}", status_code=303)
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=400)
+        redirect_target = return_url or "/calendario-presenze"
+        sep = "&" if "?" in redirect_target else "?"
+        return RedirectResponse(url=f"{redirect_target}{sep}error={urllib.parse.quote(error_msg)}", status_code=303)
+
+    if data_fine < data_inizio:
+        error_msg = "La data di fine non può essere precedente alla data di inizio."
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=400)
+        redirect_target = return_url or "/calendario-presenze"
+        sep = "&" if "?" in redirect_target else "?"
+        return RedirectResponse(url=f"{redirect_target}{sep}error={urllib.parse.quote(error_msg)}", status_code=303)
 
     # Se sede_id non è valorizzato, verifichiamo la sede assegnata all'utente
     if not sede_id or sede_id <= 0:
@@ -238,7 +260,11 @@ def nuova_presenza(
 
     if not sede_id:
         error_msg = "Selezionare una sede di presenza valida."
-        return RedirectResponse(url=f"/calendario-presenze?error={urllib.parse.quote(error_msg)}", status_code=303)
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=400)
+        redirect_target = return_url or "/calendario-presenze"
+        sep = "&" if "?" in redirect_target else "?"
+        return RedirectResponse(url=f"{redirect_target}{sep}error={urllib.parse.quote(error_msg)}", status_code=303)
     
     # Cap nota at 40 characters
     nota = (nota or "").strip()[:40]
@@ -249,7 +275,9 @@ def nuova_presenza(
             VALUES (:uid, :di, :df, :t, :n, :sid)
         """), {"uid": uid, "di": data_inizio, "df": data_fine, "t": tipo, "n": nota, "sid": sede_id})
         
-    return RedirectResponse(url="/calendario-presenze", status_code=303)
+    if is_ajax:
+        return JSONResponse({"ok": True})
+    return RedirectResponse(url=return_url or "/calendario-presenze", status_code=303)
 
 @router.post("/calendario-presenze/{presenza_id}/elimina")
 def elimina_presenza(r: Request, presenza_id: int):
@@ -265,20 +293,43 @@ def elimina_presenza(r: Request, presenza_id: int):
     return RedirectResponse(url="/calendario-presenze", status_code=303)
 
 @router.post("/calendario/nuova")
-def nuova_assenza(r: Request, data_inizio: str = Form(...), data_fine: str = Form(""), motivo: str = Form("")):
+def nuova_assenza(
+    r: Request, 
+    data_inizio: str = Form(...), 
+    data_fine: str = Form(""), 
+    motivo: str = Form(""),
+    return_url: typing.Optional[str] = Form(None)
+):
     if "user" not in r.session: return RedirectResponse(url="/login")
     user = r.session.get("user")
+    is_ajax = r.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in r.headers.get("accept", "")
+
+    # Gli amministratori non possono inserire assenze
+    if user.get("ruolo") == "admin":
+        error_msg = "Gli amministratori non possono inserire assenze."
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=403)
+        return RedirectResponse(url=f"/calendario?error={urllib.parse.quote(error_msg)}", status_code=303)
+
     if not data_fine or not data_fine.strip():
         data_fine = data_inizio
         
     today_str = datetime.now().strftime("%Y-%m-%d")
     if data_inizio < today_str or data_fine < today_str:
         error_msg = "Non è possibile inserire assenze nel passato."
-        return RedirectResponse(url=f"/calendario?error={urllib.parse.quote(error_msg)}", status_code=303)
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=400)
+        redirect_target = return_url or "/calendario"
+        sep = "&" if "?" in redirect_target else "?"
+        return RedirectResponse(url=f"{redirect_target}{sep}error={urllib.parse.quote(error_msg)}", status_code=303)
         
     if data_fine < data_inizio:
         error_msg = "La data di fine non può essere precedente alla data di inizio."
-        return RedirectResponse(url=f"/calendario?error={urllib.parse.quote(error_msg)}", status_code=303)
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=400)
+        redirect_target = return_url or "/calendario"
+        sep = "&" if "?" in redirect_target else "?"
+        return RedirectResponse(url=f"{redirect_target}{sep}error={urllib.parse.quote(error_msg)}", status_code=303)
 
     # Controllo turni reperibilità: blocca l'inserimento se l'operatore ha turni di reperibilità assegnati
     with engine.connect() as c_check:
@@ -310,7 +361,11 @@ def nuova_assenza(r: Request, data_inizio: str = Form(...), data_fine: str = For
         else:
             error_msg = f"Impossibile inserire l'assenza: risulti assegnato a turni di reperibilità nelle seguenti date: {giorni_str}. Riassegna o cancella prima i turni di reperibilità."
             
-        return RedirectResponse(url=f"/calendario?error={urllib.parse.quote(error_msg)}", status_code=303)
+        if is_ajax:
+            return JSONResponse({"ok": False, "error": error_msg}, status_code=400)
+        redirect_target = return_url or "/calendario"
+        sep = "&" if "?" in redirect_target else "?"
+        return RedirectResponse(url=f"{redirect_target}{sep}error={urllib.parse.quote(error_msg)}", status_code=303)
         
     motivo = (motivo or "").strip()
     if not motivo:
@@ -397,11 +452,20 @@ def nuova_assenza(r: Request, data_inizio: str = Form(...), data_fine: str = For
         except Exception as e:
             print("Error checking coverage:", e)
             
-    if copertura_alert:
-        params = urllib.parse.urlencode({"copertura_alert": "1", "servizi_scoperti": servizi_scoperti_str})
-        return RedirectResponse(url=f"/calendario?{params}", status_code=303)
+    if is_ajax:
+        return JSONResponse({
+            "ok": True,
+            "copertura_alert": bool(copertura_alert),
+            "servizi_scoperti": servizi_scoperti_str
+        })
         
-    return RedirectResponse(url="/calendario", status_code=303)
+    redirect_target = return_url or "/calendario"
+    if copertura_alert:
+        sep = "&" if "?" in redirect_target else "?"
+        params = urllib.parse.urlencode({"copertura_alert": "1", "servizi_scoperti": servizi_scoperti_str})
+        return RedirectResponse(url=f"{redirect_target}{sep}{params}", status_code=303)
+        
+    return RedirectResponse(url=redirect_target, status_code=303)
 
 @router.post("/calendario/{assenza_id}/elimina")
 def elimina_assenza(r: Request, assenza_id: int):
@@ -756,6 +820,10 @@ def assenze_mese(r: Request, mese: int = None, anno: int = None, reparto_id: int
             
         reparto_nome = c.execute(text("SELECT nome FROM reparti WHERE reparto_id = :rid"), {"rid": reparto_id}).scalar()
 
+        # Sedi disponibili per form presenza modale
+        sedi_list = c.execute(text("SELECT sede_id, nome FROM sedi ORDER BY nome")).mappings().all()
+        user_sede_id = c.execute(text("SELECT sede_id FROM users WHERE user_id = :uid"), {"uid": user.get("id")}).scalar()
+
         # Query distinct sedi of operators assigned to this department
         sedi_reparto = c.execute(text("""
             SELECT DISTINCT s.sede_id, s.nome
@@ -941,6 +1009,8 @@ def assenze_mese(r: Request, mese: int = None, anno: int = None, reparto_id: int
                     is_present = False
                 
                 giorni_stato.append({
+                    "day_num": day_num,
+                    "date_str": d_str,
                     "absent": is_absent,
                     "motivo": motivo,
                     "present": is_present,
@@ -1017,6 +1087,8 @@ def assenze_mese(r: Request, mese: int = None, anno: int = None, reparto_id: int
         "reparto_nome": reparto_nome,
         "reparti": reparti_list,
         "sedi_reparto": sedi_reparto,
+        "sedi_list": sedi_list,
+        "user_sede_id": user_sede_id,
         "sede_id": sede_id,
         "all_tags": all_tags,
         "tag_id": tag_id
