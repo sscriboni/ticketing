@@ -760,10 +760,12 @@
 
         <!-- Documentazione Dropdown (Common to all roles) -->
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle {% if request.url.path.startswith('/documentazione') %}active fw-bold{% endif %}" href="#" id="docDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+          <a class="nav-link dropdown-toggle {% if request.url.path.startswith('/documentazione') or request.url.path == '/info-reperibilita' %}active fw-bold{% endif %}" href="#" id="docDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
             <i class="bi bi-book"></i> Info
           </a>
           <ul class="dropdown-menu shadow" aria-labelledby="docDropdown">
+            <li><a class="dropdown-item" href="/info-reperibilita"><i class="bi bi-telephone-inbound-fill me-2 text-warning"></i>Info Reperibilità</a></li>
+            <li><hr class="dropdown-divider"></li>
             {% if user.ruolo == 'normale' %}
             <li><a class="dropdown-item" href="/documentazione/guida-utente"><i class="bi bi-journal-text me-2"></i>Guida Utente</a></li>
             <li><hr class="dropdown-divider"></li>
@@ -806,7 +808,12 @@
       </div>
       
       {% else %}
-      <ul class="navbar-nav ms-auto mb-2 mb-lg-0">
+      <ul class="navbar-nav ms-auto mb-2 mb-lg-0 align-items-lg-center gap-2">
+         <li class="nav-item">
+           <a href="/info-reperibilita" class="nav-link {% if request.url.path == '/info-reperibilita' %}active fw-bold{% endif %}">
+             <i class="bi bi-telephone-inbound me-1"></i>Info Reperibilità
+           </a>
+         </li>
          <li class="nav-item"><a href="/login" class="btn btn-outline-light btn-sm">Accedi..</a></li>
       </ul>
       {% endif %}

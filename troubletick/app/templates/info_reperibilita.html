@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="it">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Informazioni Reperibilità — {{ cfg.app_title }}</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Outfit', sans-serif;
+      background-color: #f8fafc;
+      color: #1e293b;
+    }
+
+    .card-reparto {
+      border-radius: 14px;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+      overflow: hidden;
+    }
+
+    .card-reparto.attivo {
+      border-color: rgba(25, 135, 84, 0.45);
+      box-shadow: 0 4px 16px rgba(25, 135, 84, 0.08);
+    }
+
+    .schedule-box {
+      background-color: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+    }
+
+    .pulse-dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background-color: #198754;
+      box-shadow: 0 0 0 0 rgba(25, 135, 84, 0.7);
+      animation: pulse-green 2s infinite;
+    }
+
+    @keyframes pulse-green {
+      0% {
+        box-shadow: 0 0 0 0 rgba(25, 135, 84, 0.7);
+      }
+      70% {
+        box-shadow: 0 0 0 8px rgba(25, 135, 84, 0);
+      }
+      100% {
+        box-shadow: 0 0 0 0 rgba(25, 135, 84, 0);
+      }
+    }
+
+    @media print {
+      .no-print,
+      nav.navbar,
+      footer {
+        display: none !important;
+      }
+
+      body {
+        background-color: #ffffff !important;
+      }
+
+      .card-reparto {
+        box-shadow: none !important;
+        break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+
+<body class="d-flex flex-column min-vh-100">
+  {% include 'navbar.html' %}
+
+  <div class="container py-4 flex-grow-1" style="max-width: 1060px;">
+
+    <!-- Intestazione Pagina -->
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
+      <div>
+        <h1 class="h3 fw-bold mb-1 d-flex align-items-center gap-2">
+          <i class="bi bi-telephone-inbound-fill text-primary"></i>
+          Informazioni Servizio di Reperibilità
+        </h1>
+        <p class="text-muted mb-0 small">
+          Elenco dei reparti e dei servizi coperti da reperibilità H24, relativi orari feriali e festivi e riferimenti del personale di turno.
+        </p>
+      </div>
+      <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+        <span class="badge bg-white text-secondary border px-3 py-2 fw-normal">
+          <i class="bi bi-clock me-1 text-primary"></i>Aggiornato al <strong>{{ now_str }}</strong>
+        </span>
+        <button type="button" class="btn btn-sm btn-outline-primary" onclick="window.location.reload()">
+          <i class="bi bi-arrow-clockwise me-1"></i>Aggiorna
+        </button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.print()">
+          <i class="bi bi-printer me-1"></i>Stampa
+        </button>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- SEZIONE 1: AVVISI ATTIVI SUI SERVIZI COPERTI DA REPERIBILITÀ        -->
+    <!-- =================================================================== -->
+    {% if avvisi_reperibilita %}
+    <div id="sezione-avvisi-reperibilita" class="card border-danger border-2 shadow-sm mb-4 rounded-3 overflow-hidden">
+      <div class="card-header bg-danger text-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2">
+          <i class="bi bi-megaphone-fill fs-5"></i>
+          <h2 class="h6 fw-bold mb-0 text-uppercase">
+            Avvisi Importanti sui Servizi Coperti da Reperibilità ({{ avvisi_reperibilita|length }})
+          </h2>
+        </div>
+        {% if richiede_presa_visione %}
+        <span id="badgeStatoPresaVisione" class="badge bg-warning text-dark fw-bold px-2 py-1">
+          <i class="bi bi-lock-fill me-1"></i>Presa visione obbligatoria
+        </span>
+        {% endif %}
+      </div>
+      <div class="card-body bg-white p-3 p-md-4">
+        {% if richiede_presa_visione %}
+        <p class="small text-dark mb-3">
+          <strong>Attenzione:</strong> prima di visualizzare i riferimenti del personale reperibile attualmente in turno, è necessario leggere attentamente gli avvisi pubblicati di seguito e confermarne la presa visione.
+        </p>
+        {% endif %}
+
+        <div class="d-flex flex-column gap-3">
+          {% for avv in avvisi_reperibilita %}
+          <div class="alert alert-{{ avv.gravita or 'info' }} border-start border-4 mb-0 shadow-xs" role="alert">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+              <span class="badge bg-{{ 'danger' if avv.gravita == 'danger' else 'warning text-dark' if avv.gravita == 'warning' else 'primary' }}">
+                <i class="bi bi-gear-fill me-1"></i>{{ avv.servizio_desc }}
+              </span>
+              <span class="badge bg-light text-dark border">
+                {{ avv.reparto_nome }}
+              </span>
+              <strong class="ms-1 text-dark">{{ avv.titolo }}</strong>
+            </div>
+            <div class="mb-0 text-dark" style="white-space: pre-wrap;">{{ avv.testo }}</div>
+            {% if avv.data_inizio or avv.data_fine %}
+            <div class="small text-muted mt-2 pt-2 border-top border-dark border-opacity-10">
+              {% if avv.data_inizio %}<strong>Inizio:</strong> {{ avv.data_inizio }}{% endif %}
+              {% if avv.data_inizio and avv.data_fine %} &bull; {% endif %}
+              {% if avv.data_fine %}<strong>Fine stimata:</strong> {{ avv.data_fine }}{% endif %}
+            </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+
+        {% if richiede_presa_visione %}
+        <!-- Box Conferma Presa Visione Obbligatoria -->
+        <div id="box-presa-visione" class="mt-4 p-3 bg-light border border-danger border-opacity-25 rounded-3 no-print">
+          <div class="form-check mb-3">
+            <input class="form-check-input border-danger" type="checkbox" id="checkPresaVisione">
+            <label class="form-check-label fw-semibold text-dark" for="checkPresaVisione">
+              Dichiaro di aver letto e preso visione degli avvisi sopra riportati relativi ai servizi coperti da reperibilità.
+            </label>
+          </div>
+          <button type="button" id="btnConfermaPresaVisione" class="btn btn-danger fw-bold px-4" disabled>
+            <i class="bi bi-unlock-fill me-2"></i>Conferma presa visione e visualizza i riferimenti del reperibile
+          </button>
+        </div>
+
+        <div id="box-presa-visione-ok" class="alert alert-success d-flex align-items-center gap-2 mt-4 mb-0 py-2 px-3" style="display: none !important;">
+          <i class="bi bi-check-circle-fill fs-5"></i>
+          <span class="small fw-semibold">Presa visione confermata. Gli orari del turno e i riferimenti del reperibile sono ora visibili qui sotto.</span>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- =================================================================== -->
+    <!-- SEZIONE 2: STATO ATTUALE IN TEMPO REALE                             -->
+    <!-- =================================================================== -->
+    <div id="sezione-reperibilita-live" class="mb-4">
+      {% if reperibilita_attiva %}
+      <div class="alert alert-warning border-start border-warning border-4 shadow-sm rounded-3 p-3 p-md-4 mb-0">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <div class="d-flex align-items-center gap-2">
+            <span class="pulse-dot"></span>
+            <h2 class="h5 fw-bold mb-0 text-dark">
+              Servizio di Reperibilità Attualmente in Corso
+            </h2>
+          </div>
+          <span class="badge bg-danger text-white px-2 py-1">
+            <i class="bi bi-broadcast me-1"></i>ATTIVO ORA
+          </span>
+        </div>
+        <p class="small text-muted mb-3">
+          In questo momento è attivo il servizio di reperibilità per
+          {% for rep in reperibilita_attiva %}
+            <strong>{{ rep.reparto_nome }}</strong>{% if not loop.last %}, {% endif %}
+          {% endfor %}.
+        </p>
+
+        {% if richiede_presa_visione %}
+        <!-- Placeholder mostrato finché l'utente non conferma gli avvisi -->
+        <div class="reperibili-bloccati-placeholder bg-white border border-danger border-opacity-50 rounded-3 p-4 text-center">
+          <i class="bi bi-shield-lock-fill text-danger fs-1 d-block mb-2"></i>
+          <h3 class="h6 fw-bold text-dark mb-1">Riferimenti del reperibile nascosti in attesa di presa visione</h3>
+          <p class="small text-muted mb-3">
+            Sono presenti avvisi attivi sui servizi coperti da reperibilità. Leggi gli avvisi nella sezione superiore e conferma la presa visione per visualizzare gli orari del turno e i contatti del reperibile.
+          </p>
+          <a href="#sezione-avvisi-reperibilita" class="btn btn-sm btn-danger fw-bold no-print">
+            <i class="bi bi-arrow-up-circle me-1"></i>Vai agli avvisi da leggere
+          </a>
+        </div>
+        {% endif %}
+
+        <!-- Contenuto protetto (nascosto se richiede_presa_visione fino a conferma) -->
+        <div class="reperibili-protetti" {% if richiede_presa_visione %}style="display: none;"{% endif %}>
+          {% for rep in reperibilita_attiva %}
+          <div class="bg-white border border-warning-subtle rounded-3 p-3 {% if not loop.last %}mb-3{% endif %}">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+              <div class="fw-bold text-dark fs-6">
+                <i class="bi bi-shield-check text-success me-1"></i>Reparto: {{ rep.reparto_nome }}
+                {% if rep.data_sessione %}
+                <span class="badge bg-light text-secondary border ms-1 fw-normal">Sessione del {{ rep.data_sessione }}</span>
+                {% endif %}
+              </div>
+              {% if rep.is_festivo %}
+              <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Turno Festivo</span>
+              {% else %}
+              <span class="badge bg-light text-muted border">Turno Feriale</span>
+              {% endif %}
+            </div>
+
+            <!-- Reperibili attualmente in turno -->
+            {% if rep.reperibili_in_servizio %}
+            <div class="row g-3 mb-3">
+              {% for op in rep.reperibili_in_servizio %}
+              <div class="col-12 {% if rep.reperibili_in_servizio|length > 1 %}col-md-6{% endif %}">
+                <div class="p-3 border border-success border-2 bg-success bg-opacity-10 rounded-3 h-100">
+                  <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                    <div>
+                      <span class="badge bg-success text-white mb-1" style="font-size: 0.72rem;">
+                        <i class="bi bi-broadcast me-1"></i>IN TURNO ADESSO
+                      </span>
+                      <div class="fs-4 fw-bold text-dark">{{ op.nome_completo }}</div>
+                    </div>
+                    <div class="text-end">
+                      <span class="badge bg-white text-dark border px-2 py-1 fw-semibold">
+                        <i class="bi bi-clock me-1 text-primary"></i>{{ op.fascia_oraria }}
+                      </span>
+                      <div class="text-muted small mt-1">Turno {{ op.ordine_turno }}</div>
+                    </div>
+                  </div>
+
+                  <div class="mt-2 pt-2 border-top border-success border-opacity-25 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <span class="small text-secondary fw-semibold">
+                      <i class="bi bi-telephone-outbound me-1"></i>Telefono:
+                    </span>
+                    {% if op.telefono %}
+                    <a href="tel:{{ op.telefono }}" class="btn btn-success fw-bold px-3 py-1 text-decoration-none shadow-sm d-inline-flex align-items-center gap-2">
+                      <i class="bi bi-telephone-fill"></i> {{ op.telefono }}
+                    </a>
+                    {% else %}
+                    <span class="badge bg-light text-danger border border-danger-subtle py-1 px-2">
+                      <i class="bi bi-telephone-x me-1"></i>Numero non configurato
+                    </span>
+                    {% endif %}
+                  </div>
+
+                  {% if op.email %}
+                  <div class="mt-2 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+                    <span class="text-secondary fw-semibold">
+                      <i class="bi bi-envelope me-1"></i>Email:
+                    </span>
+                    <a href="mailto:{{ op.email }}" class="text-decoration-none fw-semibold text-dark">{{ op.email }}</a>
+                  </div>
+                  {% endif %}
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+            {% else %}
+            <div class="alert alert-light border text-muted py-2 px-3 mb-3 small">
+              <i class="bi bi-info-circle me-1"></i>Nessun operatore reperibile attualmente assegnato per la fascia oraria corrente.
+            </div>
+            {% endif %}
+
+            <!-- Quadro completo dei turni della sessione in corso -->
+            {% if rep.turni %}
+            <div class="pt-2 border-top border-secondary-subtle">
+              <div class="small fw-semibold text-muted mb-2">
+                <i class="bi bi-calendar2-range me-1"></i>Fasce orarie della sessione di reperibilità in corso:
+              </div>
+              <div class="list-group list-group-flush border rounded-2 overflow-hidden">
+                {% for t in rep.turni %}
+                <div class="list-group-item d-flex flex-wrap justify-content-between align-items-center py-2 px-3 {% if t.is_current_shift %}bg-light border-start border-success border-3{% endif %}">
+                  <div class="me-2">
+                    <strong class="text-dark">Turno {{ t.ordine_turno }}</strong>
+                    <span class="badge bg-light text-dark border ms-1">{{ t.fascia_oraria }}</span>
+                    {% if t.is_current_shift %}
+                    <span class="badge bg-success text-white ms-1" style="font-size: 0.65rem;">Fascia Corrente</span>
+                    {% endif %}
+                  </div>
+                  <div class="text-end">
+                    {% if t.operatori %}
+                      {% for op in t.operatori %}
+                      <span class="d-inline-flex align-items-center gap-2 ms-2 my-1">
+                        <span class="fw-semibold text-dark">{{ op.nome_completo }}</span>
+                        {% if op.telefono %}
+                        <a href="tel:{{ op.telefono }}" class="badge bg-success text-white text-decoration-none px-2 py-1">
+                          <i class="bi bi-telephone-fill me-1"></i>{{ op.telefono }}
+                        </a>
+                        {% else %}
+                        <span class="text-muted small fst-italic">Tel. N/D</span>
+                        {% endif %}
+                      </span>
+                      {% endfor %}
+                    {% else %}
+                    <span class="text-muted small fst-italic">
+                      <i class="bi bi-dash-circle me-1"></i>Nessun operatore assegnato
+                    </span>
+                    {% endif %}
+                  </div>
+                </div>
+                {% endfor %}
+              </div>
+            </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% else %}
+      <div class="alert alert-info border-start border-info border-4 shadow-sm rounded-3 d-flex align-items-center gap-3 mb-0">
+        <i class="bi bi-info-circle-fill fs-4 text-info flex-shrink-0"></i>
+        <div>
+          <strong class="d-block">Nessun servizio di reperibilità attualmente in corso</strong>
+          <span class="small text-dark">
+            In questo momento ({{ now_str }}) siamo al di fuori delle fasce orarie di reperibilità. Consulta di seguito i reparti, i servizi coperti e gli orari di attivazione previsti.
+          </span>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- SEZIONE 3: ELENCO REPARTI, ORARI E SERVIZI COPERTI                  -->
+    <!-- =================================================================== -->
+    <div class="d-flex align-items-center justify-content-between mb-3 mt-4">
+      <h2 class="h5 fw-bold mb-0 d-flex align-items-center gap-2">
+        <i class="bi bi-building-check text-primary"></i>
+        Reparti e Servizi Coperti da Reperibilità
+      </h2>
+      <span class="badge bg-primary-subtle text-primary border border-primary-subtle">
+        {{ reparti_info|length }} {{ 'reparto' if reparti_info|length == 1 else 'reparti' }}
+      </span>
+    </div>
+
+    {% if reparti_info %}
+    <div class="d-flex flex-column gap-4">
+      {% for rep in reparti_info %}
+      <div class="card card-reparto bg-white {% if rep.attiva_ora %}attivo{% endif %}">
+        <!-- Header Card Reparto -->
+        <div class="card-header bg-white py-3 px-4 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <h3 class="h5 fw-bold mb-0 text-dark d-flex align-items-center gap-2">
+              <i class="bi bi-diagram-3-fill text-primary"></i>
+              {{ rep.nome }}
+            </h3>
+            {% if rep.descrizione %}
+            <div class="small text-muted mt-1">{{ rep.descrizione }}</div>
+            {% endif %}
+          </div>
+          <div>
+            {% if rep.attiva_ora %}
+            <span class="badge bg-success text-white px-3 py-2 d-inline-flex align-items-center gap-2">
+              <i class="bi bi-broadcast"></i> Reperibilità Attiva Ora
+            </span>
+            {% else %}
+            <span class="badge bg-light text-secondary border px-3 py-2">
+              <i class="bi bi-clock me-1"></i>Non attiva in questo momento
+            </span>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="card-body p-4">
+          <!-- Orari di reperibilità feriali e festivi -->
+          <h4 class="h6 fw-bold text-uppercase text-secondary mb-3">
+            <i class="bi bi-clock-history text-warning me-1"></i>Orari di Reperibilità
+          </h4>
+          <div class="row g-3 mb-4">
+            <!-- Giorni Feriali -->
+            <div class="col-12 col-md-6">
+              <div class="schedule-box p-3 h-100">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <span class="fw-bold text-dark">
+                    <i class="bi bi-briefcase me-1 text-primary"></i>Giorni Feriali (Lun - Ven)
+                  </span>
+                  <span class="badge bg-primary-subtle text-primary border border-primary-subtle">
+                    {{ rep.schedule_feriale.fascia_totale }}
+                  </span>
+                </div>
+                <div class="small text-muted mb-2">
+                  Inizio reperibilità: <strong>{{ rep.orario_feriale_inizio }}</strong> &bull; Copertura complessiva: <strong>{{ rep.schedule_feriale.ore_totali }} ore</strong>
+                </div>
+                {% if rep.schedule_feriale.turni %}
+                <ul class="list-unstyled mb-0 small">
+                  {% for t in rep.schedule_feriale.turni %}
+                  <li class="d-flex justify-content-between align-items-center py-1 {% if not loop.last %}border-bottom{% endif %}">
+                    <span class="fw-semibold text-dark">Turno {{ t.ordine_turno }}</span>
+                    <span class="text-secondary">{{ t.fascia_oraria }} ({{ t.durata_ore }}h)</span>
+                  </li>
+                  {% endfor %}
+                </ul>
+                {% else %}
+                <div class="small text-muted fst-italic">Fascia unica dalle {{ rep.orario_feriale_inizio }}.</div>
+                {% endif %}
+              </div>
+            </div>
+
+            <!-- Giorni Festivi -->
+            <div class="col-12 col-md-6">
+              <div class="schedule-box p-3 h-100">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <span class="fw-bold text-dark">
+                    <i class="bi bi-calendar-heart me-1 text-danger"></i>Sabato, Domenica e Festivi
+                  </span>
+                  <span class="badge bg-danger-subtle text-danger border border-danger-subtle">
+                    {{ rep.schedule_festivo.fascia_totale }}
+                  </span>
+                </div>
+                <div class="small text-muted mb-2">
+                  Inizio reperibilità: <strong>{{ rep.orario_festivo_inizio }}</strong> &bull; Copertura complessiva: <strong>{{ rep.schedule_festivo.ore_totali }} ore</strong>
+                </div>
+                {% if rep.schedule_festivo.turni %}
+                <ul class="list-unstyled mb-0 small">
+                  {% for t in rep.schedule_festivo.turni %}
+                  <li class="d-flex justify-content-between align-items-center py-1 {% if not loop.last %}border-bottom{% endif %}">
+                    <span class="fw-semibold text-dark">Turno {{ t.ordine_turno }}</span>
+                    <span class="text-secondary">{{ t.fascia_oraria }} ({{ t.durata_ore }}h)</span>
+                  </li>
+                  {% endfor %}
+                </ul>
+                {% else %}
+                <div class="small text-muted fst-italic">Copertura festiva dalle {{ rep.orario_festivo_inizio }}.</div>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+
+          <!-- Servizi Coperti dal Reparto -->
+          <h4 class="h6 fw-bold text-uppercase text-secondary mb-3">
+            <i class="bi bi-check2-circle text-success me-1"></i>Servizi Coperti da Reperibilità ({{ rep.servizi|length }})
+          </h4>
+          {% if rep.servizi %}
+          <div class="row g-2 mb-3">
+            {% for s in rep.servizi %}
+            <div class="col-12 col-md-6">
+              <div class="p-3 border rounded-3 h-100 bg-light bg-opacity-50">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                  <div class="fw-semibold text-dark">
+                    <i class="bi bi-check-circle-fill text-success me-1"></i>{{ s.descrizione }}
+                  </div>
+                  {% if s.has_avviso %}
+                  <a href="#sezione-avvisi-reperibilita" class="badge bg-danger text-white text-decoration-none">
+                    <i class="bi bi-exclamation-triangle-fill me-1"></i>Avviso attivo
+                  </a>
+                  {% endif %}
+                </div>
+                {% if s.descrizione_lunga %}
+                <div class="small text-muted mt-1">{{ s.descrizione_lunga }}</div>
+                {% endif %}
+                {% if s.note %}
+                <div class="small text-secondary mt-1 fst-italic">
+                  <i class="bi bi-info-circle me-1"></i>{{ s.note }}
+                </div>
+                {% endif %}
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}
+          <div class="alert alert-light border text-muted small mb-3">
+            <i class="bi bi-info-circle me-1"></i>Nessun servizio specifico risulta ancora associato alla reperibilità H24 per questo reparto.
+          </div>
+          {% endif %}
+
+          <!-- Note e Istruzioni Reparto -->
+          {% if rep.note %}
+          <div class="alert alert-secondary bg-light border mt-3 mb-0">
+            <div class="fw-bold text-dark small mb-1">
+              <i class="bi bi-journal-text text-primary me-1"></i>Note e Istruzioni del Servizio di Reperibilità
+            </div>
+            <div class="small text-secondary" style="white-space: pre-wrap;">{{ rep.note }}</div>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="card card-reparto bg-white p-5 text-center">
+      <i class="bi bi-calendar-x fs-1 text-muted mb-2"></i>
+      <h3 class="h5 fw-bold text-dark">Nessun servizio di reperibilità configurato</h3>
+      <p class="text-muted small mb-0">Al momento nessun reparto ha il servizio di reperibilità H24 abilitato.</p>
+    </div>
+    {% endif %}
+
+    <!-- Pulsanti di azione rapidi a fondo pagina -->
+    <div class="mt-4 d-flex flex-wrap justify-content-between align-items-center gap-2 no-print">
+      <a href="/" class="btn btn-outline-secondary">
+        <i class="bi bi-arrow-left me-1"></i>Torna alla Home
+      </a>
+      <a href="/new" class="btn btn-primary">
+        <i class="bi bi-ticket-perforated me-1"></i>Apri un Ticket
+      </a>
+    </div>
+  </div>
+
+  <footer class="bg-dark text-white text-center py-3 mt-auto">
+    <div class="container">
+      <p class="mb-0 small">{{ cfg.footer_text }}</p>
+    </div>
+  </footer>
+
+  {% if richiede_presa_visione %}
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      const checkEl = document.getElementById('checkPresaVisione');
+      const btnConferma = document.getElementById('btnConfermaPresaVisione');
+      const boxPresaVisione = document.getElementById('box-presa-visione');
+      const boxPresaVisioneOk = document.getElementById('box-presa-visione-ok');
+      const badgeStato = document.getElementById('badgeStatoPresaVisione');
+
+      if (checkEl && btnConferma) {
+        checkEl.addEventListener('change', function () {
+          btnConferma.disabled = !this.checked;
+        });
+
+        btnConferma.addEventListener('click', function () {
+          if (!checkEl.checked) return;
+
+          // Sblocca tutte le sezioni con i riferimenti dei reperibili
+          document.querySelectorAll('.reperibili-bloccati-placeholder').forEach(function (el) {
+            el.style.display = 'none';
+          });
+          document.querySelectorAll('.reperibili-protetti').forEach(function (el) {
+            el.style.display = 'block';
+          });
+
+          if (boxPresaVisione) {
+            boxPresaVisione.style.display = 'none';
+          }
+          if (boxPresaVisioneOk) {
+            boxPresaVisioneOk.style.removeProperty('display');
+          }
+          if (badgeStato) {
+            badgeStato.className = 'badge bg-success text-white fw-bold px-2 py-1';
+            badgeStato.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i>Presa visione confermata';
+          }
+
+          const liveSec = document.getElementById('sezione-reperibilita-live');
+          if (liveSec) {
+            liveSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
+      }
+    });
+  </script>
+  {% endif %}
+</body>
+
+</html>

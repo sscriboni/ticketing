@@ -1566,6 +1566,150 @@ def get_active_reperibilita(conn, current_dt: datetime = None) -> list:
     return active_reparti
 
 
+def _build_reperibilita_schedule(start_time_str: str, turni_rows: list, default_durata: float = 14.0) -> dict:
+    """
+    Calcola la fascia complessiva e il dettaglio dei turni di reperibilità
+    a partire dall'orario di inizio e dall'elenco dei turni configurati.
+    """
+    try:
+        h_part, m_part = map(int, (start_time_str or "18:00").strip().split(":")[:2])
+    except Exception:
+        h_part, m_part = (8, 0) if default_durata >= 20.0 else (18, 0)
+
+    base_dt = datetime(2000, 1, 1, h_part, m_part)
+    slots = []
+    cur_dt = base_dt
+
+    if turni_rows:
+        for t in turni_rows:
+            dur = float(t["durata_ore"] if t["durata_ore"] is not None else 6.0)
+            end_dt = cur_dt + timedelta(hours=dur)
+            days_diff = (end_dt.date() - base_dt.date()).days
+            s_days = (cur_dt.date() - base_dt.date()).days
+            s_str = cur_dt.strftime("%H:%M") + (f" (+{s_days}g)" if s_days > 0 else "")
+            e_str = end_dt.strftime("%H:%M") + (f" (+{days_diff}g)" if days_diff > 0 else "")
+            slots.append({
+                "ordine_turno": t["ordine_turno"],
+                "durata_ore": int(dur) if dur.is_integer() else dur,
+                "fascia_oraria": f"{s_str} - {e_str}",
+            })
+            cur_dt = end_dt
+        total_dur = sum(float(t["durata_ore"] or 0.0) for t in turni_rows)
+        final_dt = base_dt + timedelta(hours=total_dur)
+        tot_days = (final_dt.date() - base_dt.date()).days
+        fascia_totale = f"{base_dt.strftime('%H:%M')} - {final_dt.strftime('%H:%M')}" + (f" (+{tot_days}g)" if tot_days > 0 else "")
+        return {
+            "fascia_totale": fascia_totale,
+            "ore_totali": int(total_dur) if total_dur.is_integer() else total_dur,
+            "turni": slots,
+            "ha_turni_configurati": True,
+        }
+
+    final_dt = base_dt + timedelta(hours=default_durata)
+    tot_days = (final_dt.date() - base_dt.date()).days
+    fascia_totale = f"{base_dt.strftime('%H:%M')} - {final_dt.strftime('%H:%M')}" + (f" (+{tot_days}g)" if tot_days > 0 else "")
+    return {
+        "fascia_totale": fascia_totale,
+        "ore_totali": int(default_durata) if float(default_durata).is_integer() else default_durata,
+        "turni": [],
+        "ha_turni_configurati": False,
+    }
+
+
+@app.get("/info-reperibilita", response_class=HTMLResponse)
+def info_reperibilita(r: Request):
+    """
+    Pagina informativa pubblica (accessibile anche agli utenti autenticati) sul servizio
+    di reperibilità H24: elenca reparti, servizi coperti, orari feriali/festivi,
+    avvisi attivi sui servizi in reperibilità e, se in corso, orari del turno e
+    riferimenti del reperibile (con presa visione obbligatoria in caso di avvisi attivi).
+    """
+    user = r.session.get("user")
+    now_dt = datetime.now()
+    now_sql = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+    with engine.connect() as c:
+        active_list = get_active_reperibilita(c, now_dt)
+        active_by_rep = {ar["reparto_id"]: ar for ar in active_list}
+
+        reparti_rows = c.execute(text("""
+            SELECT reparto_id, nome, descrizione,
+                   reperibilita_orario_inizio, reperibilita_festivo_inizio, reperibilita_note
+            FROM reparti
+            WHERE reperibilita_h24 = 1
+            ORDER BY nome
+        """)).mappings().all()
+
+        avvisi_rep_rows = c.execute(text("""
+            SELECT a.*, s.descrizione AS servizio_desc, s.reparto_id, r.nome AS reparto_nome
+            FROM avvisi a
+            JOIN servizi s ON a.servizio_id = s.servizio_id
+            JOIN reparti r ON s.reparto_id = r.reparto_id
+            WHERE s.reperibilita_h24 = 1
+              AND (a.data_inizio IS NULL OR a.data_inizio = '' OR a.data_inizio <= :now)
+              AND (a.data_fine IS NULL OR a.data_fine = '' OR a.data_fine >= :now)
+            ORDER BY
+              CASE a.gravita WHEN 'danger' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END,
+              a.creato_il DESC
+        """), {"now": now_sql}).mappings().all()
+
+        avvisi_reperibilita = [dict(a) for a in avvisi_rep_rows]
+        avvisi_servizio_ids = {a["servizio_id"] for a in avvisi_reperibilita if a.get("servizio_id")}
+
+        reparti_info = []
+        for rep in reparti_rows:
+            rid = rep["reparto_id"]
+            turni_rows = c.execute(text("""
+                SELECT tipo_giorno, ordine_turno, durata_ore
+                FROM reparti_reperibilita_turni
+                WHERE reparto_id = :rid
+                ORDER BY tipo_giorno, ordine_turno
+            """), {"rid": rid}).mappings().all()
+
+            feriali_raw = [t for t in turni_rows if t["tipo_giorno"] == "feriale"]
+            festivi_raw = [t for t in turni_rows if t["tipo_giorno"] == "festivo"]
+
+            servizi_rep = c.execute(text("""
+                SELECT servizio_id, descrizione, descrizione_lunga, note
+                FROM servizi
+                WHERE reparto_id = :rid AND reperibilita_h24 = 1
+                ORDER BY descrizione
+            """), {"rid": rid}).mappings().all()
+
+            orario_fer = rep["reperibilita_orario_inizio"] or "18:00"
+            orario_fest = rep["reperibilita_festivo_inizio"] or "08:00"
+
+            reparti_info.append({
+                "reparto_id": rid,
+                "nome": rep["nome"],
+                "descrizione": rep["descrizione"],
+                "note": rep["reperibilita_note"],
+                "orario_feriale_inizio": orario_fer,
+                "orario_festivo_inizio": orario_fest,
+                "schedule_feriale": _build_reperibilita_schedule(orario_fer, feriali_raw, 14.0),
+                "schedule_festivo": _build_reperibilita_schedule(orario_fest, festivi_raw, 24.0),
+                "servizi": [
+                    {**dict(s), "has_avviso": s["servizio_id"] in avvisi_servizio_ids}
+                    for s in servizi_rep
+                ],
+                "attiva_ora": rid in active_by_rep,
+                "sessione_attiva": active_by_rep.get(rid),
+            })
+
+    richiede_presa_visione = bool(avvisi_reperibilita and active_list)
+
+    return templates.TemplateResponse(r, "info_reperibilita.html", {
+        "request": r,
+        "cfg": CFG,
+        "user": user,
+        "now_str": now_dt.strftime("%d/%m/%Y %H:%M"),
+        "reparti_info": reparti_info,
+        "reperibilita_attiva": active_list,
+        "avvisi_reperibilita": avvisi_reperibilita,
+        "richiede_presa_visione": richiede_presa_visione,
+    })
+
+
 @app.get("/", response_class=HTMLResponse)
 def home(r: Request):
     user = r.session.get("user")
