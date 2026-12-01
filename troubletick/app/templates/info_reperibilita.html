@@ -99,9 +99,6 @@
         <button type="button" class="btn btn-sm btn-outline-primary" onclick="window.location.reload()">
           <i class="bi bi-arrow-clockwise me-1"></i>Aggiorna
         </button>
-        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.print()">
-          <i class="bi bi-printer me-1"></i>Stampa
-        </button>
       </div>
     </div>
 
@@ -328,6 +325,26 @@
               </div>
             </div>
             {% endif %}
+
+            <!-- Servizi coperti da reperibilità per questo reparto -->
+            <div class="mt-3 pt-2 border-top border-secondary-subtle">
+              <div class="small fw-semibold text-muted mb-2">
+                <i class="bi bi-check2-circle text-success me-1"></i>Servizi coperti da reperibilità:
+              </div>
+              {% if rep.servizi %}
+              <ul class="mb-0 list-inline">
+                {% for s in rep.servizi %}
+                <li class="list-inline-item me-2 mb-1">
+                  <span class="badge bg-warning text-dark border border-warning-subtle px-2 py-1">
+                    <i class="bi bi-check2-circle me-1"></i>{{ s.descrizione }}
+                  </span>
+                </li>
+                {% endfor %}
+              </ul>
+              {% else %}
+              <div class="small text-muted fst-italic">Nessun servizio con reperibilità H24 configurato per questo reparto.</div>
+              {% endif %}
+            </div>
           </div>
           {% endfor %}
         </div>
@@ -508,16 +525,6 @@
       <p class="text-muted small mb-0">Al momento nessun reparto ha il servizio di reperibilità H24 abilitato.</p>
     </div>
     {% endif %}
-
-    <!-- Pulsanti di azione rapidi a fondo pagina -->
-    <div class="mt-4 d-flex flex-wrap justify-content-between align-items-center gap-2 no-print">
-      <a href="/" class="btn btn-outline-secondary">
-        <i class="bi bi-arrow-left me-1"></i>Torna alla Home
-      </a>
-      <a href="/new" class="btn btn-primary">
-        <i class="bi bi-ticket-perforated me-1"></i>Apri un Ticket
-      </a>
-    </div>
   </div>
 
   <footer class="bg-dark text-white text-center py-3 mt-auto">
