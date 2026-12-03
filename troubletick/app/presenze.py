@@ -10,6 +10,86 @@ from core import CFG, templates, engine
 
 router = APIRouter()
 
+
+def _build_outlook_oof_prompt(
+    mese_nome: str,
+    anno: int,
+    month_days: list,
+    all_absence_days: set,
+    festivita_dates: set,
+) -> str:
+    """
+    Genera il prompt per Microsoft Copilot / Outlook per impostare eventi 'Fuori sede'
+    e risposte automatiche (OOF) per le giornate lavorative di assenza di un mese,
+    raggruppando i periodi continui (anche attraverso weekend e festività) e calcolando
+    la prima giornata lavorativa effettivamente disponibile.
+    """
+    if not month_days:
+        return ""
+
+    sorted_days = sorted(set(month_days))
+
+    def is_non_working(d: date) -> bool:
+        return d.weekday() in (5, 6) or d.isoformat() in festivita_dates
+
+    def is_unavailable(d: date) -> bool:
+        return is_non_working(d) or d in all_absence_days
+
+    # Raggruppa le giornate lavorative di assenza del mese in blocchi continui
+    # (due assenze separate solo da weekend/festività/altre assenze formano un unico blocco)
+    blocks = []
+    curr_block = [sorted_days[0]]
+    for d in sorted_days[1:]:
+        prev_d = curr_block[-1]
+        bridge = prev_d + timedelta(days=1)
+        all_non_working_between = True
+        while bridge < d:
+            if not is_unavailable(bridge):
+                all_non_working_between = False
+                break
+            bridge += timedelta(days=1)
+        if all_non_working_between:
+            curr_block.append(d)
+        else:
+            blocks.append(curr_block)
+            curr_block = [d]
+    blocks.append(curr_block)
+
+    lines = [
+        f'Imposta nel mio calendario di Outlook un evento "Fuori sede" (intera giornata) e configura le risposte automatiche (Fuori sede / OOF) per i seguenti periodi di assenza di {mese_nome} {anno}:',
+        ""
+    ]
+
+    for block in blocks:
+        start_d = block[0]
+        end_d = block[-1]
+
+        # Calcola la prima giornata lavorativa disponibile dopo il blocco
+        # (saltando weekend, festività e altre assenze anche nel mese successivo)
+        rientro = end_d + timedelta(days=1)
+        while is_unavailable(rientro):
+            rientro += timedelta(days=1)
+        rientro_str = rientro.strftime("%d/%m/%Y")
+
+        if len(block) == 1:
+            lines.append(f"- Giornata del {start_d.strftime('%d/%m/%Y')}:")
+        else:
+            start_str = start_d.strftime("%d/%m/%Y")
+            end_str = end_d.strftime("%d/%m/%Y")
+            cal_span = (end_d - start_d).days + 1
+            if cal_span == len(block):
+                lines.append(f"- Dal {start_str} al {end_str}:")
+            else:
+                giorni_str = ", ".join(d.strftime("%d/%m/%Y") for d in block)
+                lines.append(f"- Dal {start_str} al {end_str} (giornate lavorative di assenza: {giorni_str}):")
+
+        lines.append(
+            f'  Testo risposta automatica fuori sede: "Sono fuori sede e sarò nuovamente disponibile a partire dal {rientro_str}."'
+        )
+
+    return "\n".join(lines)
+
+
 @router.get("/calendario", response_class=HTMLResponse)
 def calendario(r: Request, copertura_alert: str = None, servizi_scoperti: str = None):
     if not CFG.get('modulo_presenze', True):
@@ -35,6 +115,13 @@ def calendario(r: Request, copertura_alert: str = None, servizi_scoperti: str = 
             ORDER BY f.data DESC
         """)).mappings().all()
 
+        op_comune_id = c.execute(text("""
+            SELECT s.comune_id
+            FROM users u
+            LEFT JOIN sedi s ON u.sede_id = s.sede_id
+            WHERE u.user_id = :uid
+        """), {"uid": uid}).scalar()
+
     assenze = [dict(a) for a in assenze_raw]
     months_it = {
         1: "Gennaio", 2: "Febbraio", 3: "Marzo", 4: "Aprile",
@@ -42,11 +129,17 @@ def calendario(r: Request, copertura_alert: str = None, servizi_scoperti: str = 
         9: "Settembre", 10: "Ottobre", 11: "Novembre", 12: "Dicembre"
     }
     festivita_dates = {f["data"] for f in festivita}
+    user_festivita_dates = {
+        f["data"] for f in festivita
+        if f["comune_id"] is None or f["comune_id"] == 0 or (op_comune_id is not None and f["comune_id"] == op_comune_id)
+    }
     current_year = date.today().year
 
     # Ripartizione delle assenze nei singoli mesi/anni contando i giorni lavorativi effettivi (esclusi weekend e festivi, identico a stampa)
     anni_map = {}
     totale_giorni_complessivo = 0
+    all_absence_working_days = set()
+    month_working_days = {}  # (yr, m) -> set(date)
 
     for a in assenze:
         di_str = str(a.get("data_inizio") or "")
@@ -86,6 +179,11 @@ def calendario(r: Request, copertura_alert: str = None, servizi_scoperti: str = 
                 periodo_giorni_totali += 1
                 totale_giorni_complessivo += 1
 
+            # Per il prompt Outlook/Copilot consideriamo le festività nazionali + comune della sede dell'operatore
+            if not is_weekend and d_str not in user_festivita_dates:
+                all_absence_working_days.add(d)
+                month_working_days.setdefault(key, set()).add(d)
+
             d += timedelta(days=1)
 
         a["giorni_totali"] = periodo_giorni_totali
@@ -119,7 +217,14 @@ def calendario(r: Request, copertura_alert: str = None, servizi_scoperti: str = 
     storico_anni = []
     for yr in sorted(anni_map.keys(), reverse=True):
         mesi_dict = anni_map[yr]
-        sorted_mesi = [mesi_dict[m] for m in sorted(mesi_dict.keys(), reverse=True)]
+        sorted_mesi = []
+        for m_num in sorted(mesi_dict.keys(), reverse=True):
+            m_data = mesi_dict[m_num]
+            m_days = sorted(month_working_days.get((yr, m_num), set()))
+            m_data["prompt_copilot"] = _build_outlook_oof_prompt(
+                m_data["mese_nome"], yr, m_days, all_absence_working_days, user_festivita_dates
+            )
+            sorted_mesi.append(m_data)
         tot_anno_giorni = sum(m_data["totale_giorni"] for m_data in sorted_mesi)
         tot_anno_ferie = sum(m_data["tot_ferie"] for m_data in sorted_mesi)
         tot_anno_corsi = sum(m_data["tot_corsi"] for m_data in sorted_mesi)

@@ -144,10 +144,23 @@
                                 <div class="accordion-body p-3">
                                     {% for m in anno_data.mesi %}
                                     <div class="mb-4 {% if loop.last %}mb-1{% endif %}">
-                                        <div class="d-flex align-items-center justify-content-between bg-light px-3 py-2 mb-2 rounded border-start border-4 border-primary">
-                                            <span class="fw-bold text-dark">
-                                                <i class="bi bi-calendar-month text-primary me-1"></i> {{ m.mese_nome }} {{ anno_data.anno }}
-                                            </span>
+                                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 bg-light px-3 py-2 mb-2 rounded border-start border-4 border-primary">
+                                            <div class="d-flex align-items-center gap-2">
+                                                <span class="fw-bold text-dark">
+                                                    <i class="bi bi-calendar-month text-primary me-1"></i> {{ m.mese_nome }} {{ anno_data.anno }}
+                                                </span>
+                                                {% if m.prompt_copilot %}
+                                                <button type="button"
+                                                    class="btn btn-sm btn-outline-primary py-0 px-2 d-inline-flex align-items-center gap-1"
+                                                    title="Genera prompt Outlook / Copilot per le assenze di {{ m.mese_nome }} {{ anno_data.anno }}"
+                                                    data-mese="{{ m.mese_nome }} {{ anno_data.anno }}"
+                                                    data-prompt="{{ m.prompt_copilot }}"
+                                                    onclick="openPromptModal(this)">
+                                                    <i class="bi bi-chat-square-text-fill"></i>
+                                                    <span class="d-none d-sm-inline" style="font-size: 0.78rem;">Prompt Outlook</span>
+                                                </button>
+                                                {% endif %}
+                                            </div>
                                             <div class="d-flex align-items-center gap-2">
                                                 {% if m.tot_ferie > 0 %}
                                                 <span class="badge border" style="background-color: #f0fdfa; color: #0d9488; font-size: 0.72rem;">
@@ -396,6 +409,84 @@
             }
         });
 });
+    </script>
+    <!-- MODAL PROMPT OUTLOOK / COPILOT -->
+    <div class="modal fade" id="modalPromptAssenze" tabindex="-1" aria-labelledby="modalPromptAssenzeLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold d-flex align-items-center gap-2" id="modalPromptAssenzeLabel">
+                        <i class="bi bi-chat-square-text-fill"></i>
+                        <span>Prompt Outlook / Copilot &mdash; <span id="promptModalMese"></span></span>
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Chiudi"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <p class="small text-muted mb-3">
+                        <i class="bi bi-info-circle-fill text-primary me-1"></i>
+                        Copia il testo seguente e incollalo in <strong>Microsoft Copilot</strong> (o nella chatbot aziendale) per impostare gli eventi <em>Fuori sede</em> e le risposte automatiche su Outlook. Le date di rientro tengono già conto di fine settimana, festività ed eventuali altre assenze. Puoi modificare liberamente il testo prima di copiarlo.
+                    </p>
+                    <textarea id="promptAssenzeTextarea" class="form-control font-monospace small bg-light" rows="10"></textarea>
+                </div>
+                <div class="modal-footer bg-light d-flex justify-content-between align-items-center">
+                    <span id="promptCopiaFeedback" class="small text-success fw-bold" style="display: none;">
+                        <i class="bi bi-check-circle-fill me-1"></i>Testo copiato negli appunti!
+                    </span>
+                    <div class="d-flex gap-2 ms-auto">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Chiudi</button>
+                        <button type="button" class="btn btn-primary fw-bold" id="btnCopiaPrompt" onclick="copiaPromptAssenze()">
+                            <i class="bi bi-clipboard me-1"></i>Copia negli appunti
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function openPromptModal(btn) {
+            const meseLabel = btn.getAttribute('data-mese') || '';
+            const promptText = btn.getAttribute('data-prompt') || '';
+            document.getElementById('promptModalMese').textContent = meseLabel;
+            document.getElementById('promptAssenzeTextarea').value = promptText;
+            const fb = document.getElementById('promptCopiaFeedback');
+            if (fb) fb.style.display = 'none';
+            const modalEl = document.getElementById('modalPromptAssenze');
+            const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+            modal.show();
+        }
+
+        function copiaPromptAssenze() {
+            const textarea = document.getElementById('promptAssenzeTextarea');
+            const fb = document.getElementById('promptCopiaFeedback');
+            if (!textarea) return;
+            const text = textarea.value;
+
+            function showOk() {
+                if (fb) {
+                    fb.style.display = 'inline-block';
+                    setTimeout(function () {
+                        fb.style.display = 'none';
+                    }, 2500);
+                }
+            }
+
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).then(showOk).catch(function () {
+                    textarea.focus();
+                    textarea.select();
+                    document.execCommand('copy');
+                    showOk();
+                });
+            } else {
+                textarea.focus();
+                textarea.select();
+                try {
+                    document.execCommand('copy');
+                    showOk();
+                } catch (e) {}
+            }
+        }
     </script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
