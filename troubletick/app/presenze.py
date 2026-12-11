@@ -17,17 +17,21 @@ def _build_outlook_oof_prompt(
     month_days: list,
     all_absence_days: set,
     festivita_dates: set,
+    reference_date: date = None,
 ) -> str:
     """
     Genera il prompt per Microsoft Copilot / Outlook per impostare eventi 'Fuori sede'
-    e risposte automatiche (OOF) per le giornate lavorative di assenza di un mese,
-    raggruppando i periodi continui (anche attraverso weekend e festività) e calcolando
-    la prima giornata lavorativa effettivamente disponibile.
+    e risposte automatiche (OOF) per le giornate lavorative di assenza future (da oggi in poi)
+    di un mese, raggruppando i periodi continui (anche attraverso weekend e festività) e
+    calcolando la prima giornata lavorativa effettivamente disponibile.
     """
     if not month_days:
         return ""
 
-    sorted_days = sorted(set(month_days))
+    ref_date = reference_date or date.today()
+    sorted_days = sorted({d for d in month_days if d >= ref_date})
+    if not sorted_days:
+        return ""
 
     def is_non_working(d: date) -> bool:
         return d.weekday() in (5, 6) or d.isoformat() in festivita_dates
