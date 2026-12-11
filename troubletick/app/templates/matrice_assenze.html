@@ -378,8 +378,8 @@
                          </tr>
                          {% endfor %}
                      </tbody>
-                     {% if matrix and conteggio_presenti %}
                      <tfoot>
+                         {% if matrix and conteggio_presenti %}
                          <tr class="fw-bold border-top border-2 table-light">
                              <td class="operator-col" style="background-color: #f1f3f5 !important;">
                                  <i class="bi bi-people-fill text-success me-1"></i> Operatori Presenti
@@ -398,8 +398,22 @@
                              </td>
                              {% endfor %}
                          </tr>
+                         {% endif %}
+                         <tr>
+                             <th class="operator-col" style="z-index: 11;">Operatore</th>
+                             {% for day in giorni %}
+                             <th class="day-header {% if day.is_today %}today-cell{% elif day.holiday %}holiday-cell{% elif day.is_weekend %}weekend-cell{% endif %}"
+                                 title="{% if day.is_today %}Oggi - {{ day.weekday_name }}{% elif day.holiday %}{{ day.holiday }}{% else %}{{ day.weekday_name }}{% endif %}">
+                                 {% if day.is_today %}<span
+                                     class="badge bg-warning text-dark px-1 py-0 mb-1 d-inline-block"
+                                     style="font-size: 0.55rem; line-height: 1;">OGGI</span><br>{% endif %}
+                                 {{ day.day_num }}<br>
+                                 <small style="font-size: 0.6rem; font-weight: normal;">{{ day.weekday_name[:2]
+                                     }}</small>
+                             </th>
+                             {% endfor %}
+                         </tr>
                      </tfoot>
-                     {% endif %}
                  </table>
              </div>
  
