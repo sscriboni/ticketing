@@ -1957,7 +1957,10 @@ def empty_automezzi(r: Request):
         
     return RedirectResponse(url="/admin/automezzi/gestione?msg=clear_ok", status_code=303)
 
-def _get_manutenzioni_programmate(conn):
+def _get_manutenzioni_programmate(conn, reparto_id=None, restrict_empty: bool = False):
+    if restrict_empty:
+        return []
+
     active_maint_set = set()
     active_rows = conn.execute(text("""
         SELECT automezzo_id, LOWER(TRIM(tipo_servizio)) as tipo_norm
@@ -1968,7 +1971,10 @@ def _get_manutenzioni_programmate(conn):
         if am["tipo_norm"]:
             active_maint_set.add((am["automezzo_id"], am["tipo_norm"]))
 
-    programmate_query = conn.execute(text("""
+    where_rep = "WHERE a.reparto_assegnato_id = :rep_id" if reparto_id is not None else ""
+    q_params = {"rep_id": reparto_id} if reparto_id is not None else {}
+
+    programmate_query = conn.execute(text(f"""
         SELECT 
             a.automezzo_id, a.targa, b.nome as marca, a.modello, a.km_attuali, a.data_immatricolazione,
             tm.tipo_manutenzione_id, tm.nome as tipo_nome, tm.scadenza_mesi, tm.scadenza_anni, tm.scadenza_km,
@@ -1978,8 +1984,9 @@ def _get_manutenzioni_programmate(conn):
         JOIN marche_automezzi b ON a.marca_id = b.marca_id
         JOIN automezzi_tipi_manutenzione atm ON a.automezzo_id = atm.automezzo_id
         JOIN tipi_manutenzione tm ON atm.tipo_manutenzione_id = tm.tipo_manutenzione_id
+        {where_rep}
         ORDER BY b.nome, a.modello, tm.nome
-    """)).mappings().all()
+    """), q_params).mappings().all()
 
     def add_months(sourcedate, months):
         month = sourcedate.month - 1 + months
@@ -2100,16 +2107,31 @@ def list_manutenzioni(r: Request):
         return RedirectResponse(url="/", status_code=303)
         
     with engine.connect() as conn:
+        is_fm = (user.get("ruolo") == "fleet_manager")
+        user_reparto_id = None
+        if is_fm:
+            user_reparto_id = conn.execute(text("SELECT reparto_id FROM users WHERE user_id = :uid"), {"uid": user.get("id")}).scalar()
+
+        rep_where = ""
+        rep_params = {}
+        if is_fm:
+            if user_reparto_id is not None:
+                rep_where = "WHERE a.reparto_assegnato_id = :rep_id"
+                rep_params["rep_id"] = user_reparto_id
+            else:
+                rep_where = "WHERE 1=0"
+
         all_tags = [dict(t) for t in conn.execute(text("SELECT * FROM tag_automezzi ORDER BY nome")).mappings().all()]
         tags_map = _get_tags_map_for_automezzi(conn)
 
-        maint_rows = conn.execute(text("""
+        maint_rows = conn.execute(text(f"""
             SELECT m.*, a.targa, b.nome as marca, a.modello, a.proprieta
             FROM manutenzioni_automezzi m
             JOIN automezzi a ON m.automezzo_id = a.automezzo_id
             JOIN marche_automezzi b ON a.marca_id = b.marca_id
+            {rep_where}
             ORDER BY m.manutenzione_id DESC
-        """)).mappings().all()
+        """), rep_params).mappings().all()
 
         manutenzioni = []
         for m_raw in maint_rows:
@@ -2118,14 +2140,19 @@ def list_manutenzioni(r: Request):
             m_dict["tag_ids"] = [t["tag_id"] for t in m_dict["tags"]]
             manutenzioni.append(m_dict)
         
-        veicoli = conn.execute(text("""
+        veicoli = conn.execute(text(f"""
             SELECT a.automezzo_id, a.targa, b.nome as marca, a.modello, a.km_attuali, a.data_immatricolazione 
             FROM automezzi a 
             JOIN marche_automezzi b ON a.marca_id = b.marca_id 
+            {rep_where}
             ORDER BY b.nome, a.modello
-        """)).all()
+        """), rep_params).all()
         
-        manutenzioni_programmate = _get_manutenzioni_programmate(conn)
+        manutenzioni_programmate = _get_manutenzioni_programmate(
+            conn,
+            reparto_id=user_reparto_id if is_fm else None,
+            restrict_empty=(is_fm and user_reparto_id is None)
+        )
             
         # Fetch tipi_manutenzione for the add modal
         tipi_manutenzione_mappings = conn.execute(text("SELECT * FROM tipi_manutenzione ORDER BY nome")).mappings().all()
@@ -2209,16 +2236,38 @@ def list_manutenzioni_programmate(
     mesi_a_val = int(mesi_a_str) if mesi_a_str.isdigit() or (mesi_a_str.startswith('-') and mesi_a_str[1:].isdigit()) else None
 
     with engine.connect() as conn:
+        is_fm = (user.get("ruolo") == "fleet_manager")
+        user_reparto_id = None
+        if is_fm:
+            user_reparto_id = conn.execute(text("SELECT reparto_id FROM users WHERE user_id = :uid"), {"uid": user.get("id")}).scalar()
+
+        rep_where = ""
+        rep_and = ""
+        rep_params = {}
+        if is_fm:
+            if user_reparto_id is not None:
+                rep_where = "WHERE a.reparto_assegnato_id = :rep_id"
+                rep_and = "AND reparto_assegnato_id = :rep_id"
+                rep_params["rep_id"] = user_reparto_id
+            else:
+                rep_where = "WHERE 1=0"
+                rep_and = "AND 1=0"
+
         all_tags = [dict(t) for t in conn.execute(text("SELECT * FROM tag_automezzi ORDER BY nome")).mappings().all()]
         tags_map = _get_tags_map_for_automezzi(conn)
-        all_programmate = _get_manutenzioni_programmate(conn)
+        all_programmate = _get_manutenzioni_programmate(
+            conn,
+            reparto_id=user_reparto_id if is_fm else None,
+            restrict_empty=(is_fm and user_reparto_id is None)
+        )
 
-        veicoli = conn.execute(text("""
+        veicoli = conn.execute(text(f"""
             SELECT a.automezzo_id, a.targa, b.nome as marca, a.modello, a.km_attuali, a.data_immatricolazione 
             FROM automezzi a 
             JOIN marche_automezzi b ON a.marca_id = b.marca_id 
+            {rep_where}
             ORDER BY b.nome, a.modello
-        """)).all()
+        """), rep_params).all()
 
         tipi_manutenzione_mappings = conn.execute(text("SELECT * FROM tipi_manutenzione ORDER BY nome")).mappings().all()
         tipi_manutenzione = [dict(t) for t in tipi_manutenzione_mappings]
@@ -2241,7 +2290,7 @@ def list_manutenzioni_programmate(
                 "km": row["km_fine"] or row["km_registrati"] or 0
             }
 
-        opt_targhe = [row[0] for row in conn.execute(text("SELECT DISTINCT targa FROM automezzi WHERE targa IS NOT NULL AND targa != '' ORDER BY targa")).all()]
+        opt_targhe = [row[0] for row in conn.execute(text(f"SELECT DISTINCT targa FROM automezzi WHERE targa IS NOT NULL AND targa != '' {rep_and} ORDER BY targa"), rep_params).all()]
 
         veicoli_senza_prog_raw = conn.execute(text("""
             SELECT 
@@ -2486,16 +2535,33 @@ def list_manutenzioni_storico(
     data_al_str = _to_str(data_al)
 
     with engine.connect() as conn:
-        all_completed = conn.execute(text("""
+        is_fm = (user.get("ruolo") == "fleet_manager")
+        user_reparto_id = None
+        if is_fm:
+            user_reparto_id = conn.execute(text("SELECT reparto_id FROM users WHERE user_id = :uid"), {"uid": user.get("id")}).scalar()
+
+        rep_and_a = ""
+        rep_and_plain = ""
+        rep_params = {}
+        if is_fm:
+            if user_reparto_id is not None:
+                rep_and_a = "AND a.reparto_assegnato_id = :rep_id"
+                rep_and_plain = "AND reparto_assegnato_id = :rep_id"
+                rep_params["rep_id"] = user_reparto_id
+            else:
+                rep_and_a = "AND 1=0"
+                rep_and_plain = "AND 1=0"
+
+        all_completed = conn.execute(text(f"""
             SELECT m.*, a.targa, b.nome as marca, a.modello, a.proprieta
             FROM manutenzioni_automezzi m
             JOIN automezzi a ON m.automezzo_id = a.automezzo_id
             JOIN marche_automezzi b ON a.marca_id = b.marca_id
-            WHERE m.data_fine IS NOT NULL AND m.data_fine != ''
+            WHERE m.data_fine IS NOT NULL AND m.data_fine != '' {rep_and_a}
             ORDER BY m.manutenzione_id DESC
-        """)).mappings().all()
+        """), rep_params).mappings().all()
 
-        opt_targhe = [row[0] for row in conn.execute(text("SELECT DISTINCT targa FROM automezzi WHERE targa IS NOT NULL AND targa != '' ORDER BY targa")).all()]
+        opt_targhe = [row[0] for row in conn.execute(text(f"SELECT DISTINCT targa FROM automezzi WHERE targa IS NOT NULL AND targa != '' {rep_and_plain} ORDER BY targa"), rep_params).all()]
 
     filtered = []
     for m in all_completed:
@@ -5723,9 +5789,12 @@ def list_rifornimenti(
         data_dal_str = str(data_dal).strip() if data_dal and isinstance(data_dal, str) and str(data_dal).strip() else None
         data_al_str = str(data_al).strip() if data_al and isinstance(data_al, str) and str(data_al).strip() else None
 
-        if user.get("ruolo") == "fleet_manager" and user_reparto_id:
-            where_clauses.append("r.targa IN (SELECT targa FROM automezzi WHERE reparto_assegnato_id = :rep_id)")
-            params["rep_id"] = user_reparto_id
+        if user.get("ruolo") == "fleet_manager":
+            if user_reparto_id is not None:
+                where_clauses.append("UPPER(TRIM(r.targa)) IN (SELECT UPPER(TRIM(targa)) FROM automezzi WHERE reparto_assegnato_id = :rep_id)")
+                params["rep_id"] = user_reparto_id
+            else:
+                where_clauses.append("1=0")
 
         if q_str:
             where_clauses.append("(LOWER(r.targa) LIKE LOWER(:q) OR LOWER(r.prodotto) LIKE LOWER(:q) OR LOWER(r.cod_impianto) LIKE LOWER(:q) OR LOWER(r.citta) LIKE LOWER(:q) OR LOWER(r.pan_carta) LIKE LOWER(:q))")
@@ -5808,11 +5877,25 @@ def list_rifornimenti(
         }
         volume_per_prodotto = {k: round(v, 2) for k, v in sorted(volume_per_prodotto.items(), key=lambda x: x[1], reverse=True)}
 
-        opt_targhe = [row[0] for row in conn.execute(text("SELECT DISTINCT targa FROM rifornimenti WHERE targa IS NOT NULL AND targa != '' ORDER BY targa")).all()]
-        opt_prodotti = [row[0] for row in conn.execute(text("SELECT DISTINCT prodotto FROM rifornimenti WHERE prodotto IS NOT NULL AND prodotto != '' ORDER BY prodotto")).all()]
-        opt_carte = [row[0] for row in conn.execute(text("SELECT DISTINCT pan_carta FROM rifornimenti WHERE pan_carta IS NOT NULL AND pan_carta != '' ORDER BY pan_carta")).all()]
-        opt_citta = [row[0] for row in conn.execute(text("SELECT DISTINCT citta FROM rifornimenti WHERE citta IS NOT NULL AND citta != '' ORDER BY citta")).all()]
-        automezzi_list = conn.execute(text("SELECT automezzo_id, targa, modello FROM automezzi ORDER BY targa")).mappings().all()
+        if user.get("ruolo") == "fleet_manager":
+            if user_reparto_id is not None:
+                rif_rep_and = "AND UPPER(TRIM(targa)) IN (SELECT UPPER(TRIM(targa)) FROM automezzi WHERE reparto_assegnato_id = :rep_id)"
+                auto_rep_where = "WHERE reparto_assegnato_id = :rep_id"
+                opt_params = {"rep_id": user_reparto_id}
+            else:
+                rif_rep_and = "AND 1=0"
+                auto_rep_where = "WHERE 1=0"
+                opt_params = {}
+        else:
+            rif_rep_and = ""
+            auto_rep_where = ""
+            opt_params = {}
+
+        opt_targhe = [row[0] for row in conn.execute(text(f"SELECT DISTINCT targa FROM rifornimenti WHERE targa IS NOT NULL AND targa != '' {rif_rep_and} ORDER BY targa"), opt_params).all()]
+        opt_prodotti = [row[0] for row in conn.execute(text(f"SELECT DISTINCT prodotto FROM rifornimenti WHERE prodotto IS NOT NULL AND prodotto != '' {rif_rep_and} ORDER BY prodotto"), opt_params).all()]
+        opt_carte = [row[0] for row in conn.execute(text(f"SELECT DISTINCT pan_carta FROM rifornimenti WHERE pan_carta IS NOT NULL AND pan_carta != '' {rif_rep_and} ORDER BY pan_carta"), opt_params).all()]
+        opt_citta = [row[0] for row in conn.execute(text(f"SELECT DISTINCT citta FROM rifornimenti WHERE citta IS NOT NULL AND citta != '' {rif_rep_and} ORDER BY citta"), opt_params).all()]
+        automezzi_list = conn.execute(text(f"SELECT automezzo_id, targa, modello FROM automezzi {auto_rep_where} ORDER BY targa"), opt_params).mappings().all()
 
     # Pagination calculation
     from urllib.parse import urlencode
@@ -5918,9 +6001,12 @@ def export_rifornimenti_csv(
         where_clauses = ["1=1"]
         params = {}
 
-        if user.get("ruolo") == "fleet_manager" and user_reparto_id:
-            where_clauses.append("r.targa IN (SELECT targa FROM automezzi WHERE reparto_assegnato_id = :rep_id)")
-            params["rep_id"] = user_reparto_id
+        if user.get("ruolo") == "fleet_manager":
+            if user_reparto_id is not None:
+                where_clauses.append("UPPER(TRIM(r.targa)) IN (SELECT UPPER(TRIM(targa)) FROM automezzi WHERE reparto_assegnato_id = :rep_id)")
+                params["rep_id"] = user_reparto_id
+            else:
+                where_clauses.append("1=0")
 
         if q:
             where_clauses.append("(LOWER(r.targa) LIKE LOWER(:q) OR LOWER(r.prodotto) LIKE LOWER(:q) OR LOWER(r.cod_impianto) LIKE LOWER(:q) OR LOWER(r.citta) LIKE LOWER(:q) OR LOWER(r.pan_carta) LIKE LOWER(:q))")
