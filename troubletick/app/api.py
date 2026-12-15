@@ -693,8 +693,20 @@ def get_automezzi(
     tot_in_manutenzione = 0
 
     try:
+        is_sqlite = (str(DB_TYPE or "").lower() == "sqlite" or str(DB_DRIVER or "").lower() == "sqlite")
+        cond_expr = (
+            "COALESCE(NULLIF(TRIM(COALESCE(u.nome, '') || ' ' || COALESCE(u.cognome, '')), ''), v.email_conducente, '')"
+            if is_sqlite else
+            "COALESCE(NULLIF(TRIM(CONCAT(COALESCE(u.nome, ''), ' ', COALESCE(u.cognome, ''))), ''), v.email_conducente, '')"
+        )
+        maint_dt_expr = (
+            "TRIM(COALESCE(m.data_inizio, '') || ' ' || COALESCE(m.ora_inizio, ''))"
+            if is_sqlite else
+            "TRIM(CONCAT(COALESCE(m.data_inizio, ''), ' ', COALESCE(m.ora_inizio, '')))"
+        )
+
         with engine.connect() as conn:
-            query = """
+            query = f"""
                 SELECT a.automezzo_id, a.targa, a.marca_id, COALESCE(m.nome, '') as marca_nome,
                        a.modello, a.tipo, a.note, a.alimentazione, a.data_immatricolazione,
                        a.proprieta, a.canone_noleggio, a.km_attuali, a.stato,
@@ -729,7 +741,7 @@ def get_automezzi(
                           AND (v.ora_arrivo IS NULL OR v.ora_arrivo = '') 
                           AND (v.data_viaggio >= :today OR v.ora_partenza_effettiva IS NOT NULL) 
                         ORDER BY v.data_viaggio ASC, v.ora_partenza ASC LIMIT 1) as active_viaggio_partenza_effettiva,
-                       (SELECT COALESCE(u.nome || ' ' || u.cognome, v.email_conducente, '') 
+                       (SELECT {cond_expr}
                         FROM viaggi_automezzi v 
                         LEFT JOIN users u ON v.user_id = u.user_id 
                         WHERE v.automezzo_id = a.automezzo_id 
@@ -749,7 +761,7 @@ def get_automezzi(
                         WHERE m.automezzo_id = a.automezzo_id 
                           AND (m.data_fine IS NULL OR m.data_fine = '') 
                         ORDER BY m.data_inizio DESC, m.ora_inizio DESC LIMIT 1) as active_manutenzione_luogo,
-                       (SELECT (m.data_inizio || ' ' || m.ora_inizio) FROM manutenzioni_automezzi m 
+                       (SELECT {maint_dt_expr} FROM manutenzioni_automezzi m 
                         WHERE m.automezzo_id = a.automezzo_id 
                           AND (m.data_fine IS NULL OR m.data_fine = '') 
                         ORDER BY m.data_inizio DESC, m.ora_inizio DESC LIMIT 1) as active_manutenzione_data_inizio
@@ -1168,8 +1180,20 @@ def get_automezzo_detail(automezzo_id: int, user: dict = Depends(get_current_use
     today_str = datetime.now().strftime("%Y-%m-%d")
 
     try:
+        is_sqlite = (str(DB_TYPE or "").lower() == "sqlite" or str(DB_DRIVER or "").lower() == "sqlite")
+        cond_expr = (
+            "COALESCE(NULLIF(TRIM(COALESCE(u.nome, '') || ' ' || COALESCE(u.cognome, '')), ''), v.email_conducente, '')"
+            if is_sqlite else
+            "COALESCE(NULLIF(TRIM(CONCAT(COALESCE(u.nome, ''), ' ', COALESCE(u.cognome, ''))), ''), v.email_conducente, '')"
+        )
+        maint_dt_expr = (
+            "TRIM(COALESCE(m.data_inizio, '') || ' ' || COALESCE(m.ora_inizio, ''))"
+            if is_sqlite else
+            "TRIM(CONCAT(COALESCE(m.data_inizio, ''), ' ', COALESCE(m.ora_inizio, '')))"
+        )
+
         with engine.connect() as conn:
-            query = """
+            query = f"""
                 SELECT a.automezzo_id, a.targa, a.marca_id, COALESCE(m.nome, '') as marca_nome,
                        a.modello, a.tipo, a.note, a.alimentazione, a.data_immatricolazione,
                        a.proprieta, a.canone_noleggio, a.km_attuali, a.stato,
@@ -1204,7 +1228,7 @@ def get_automezzo_detail(automezzo_id: int, user: dict = Depends(get_current_use
                           AND (v.ora_arrivo IS NULL OR v.ora_arrivo = '') 
                           AND (v.data_viaggio >= :today OR v.ora_partenza_effettiva IS NOT NULL) 
                         ORDER BY v.data_viaggio ASC, v.ora_partenza ASC LIMIT 1) as active_viaggio_partenza_effettiva,
-                       (SELECT COALESCE(u.nome || ' ' || u.cognome, v.email_conducente, '') 
+                       (SELECT {cond_expr}
                         FROM viaggi_automezzi v 
                         LEFT JOIN users u ON v.user_id = u.user_id 
                         WHERE v.automezzo_id = a.automezzo_id 
@@ -1224,7 +1248,7 @@ def get_automezzo_detail(automezzo_id: int, user: dict = Depends(get_current_use
                         WHERE m.automezzo_id = a.automezzo_id 
                           AND (m.data_fine IS NULL OR m.data_fine = '') 
                         ORDER BY m.data_inizio DESC, m.ora_inizio DESC LIMIT 1) as active_manutenzione_luogo,
-                       (SELECT (m.data_inizio || ' ' || m.ora_inizio) FROM manutenzioni_automezzi m 
+                       (SELECT {maint_dt_expr} FROM manutenzioni_automezzi m 
                         WHERE m.automezzo_id = a.automezzo_id 
                           AND (m.data_fine IS NULL OR m.data_fine = '') 
                         ORDER BY m.data_inizio DESC, m.ora_inizio DESC LIMIT 1) as active_manutenzione_data_inizio
