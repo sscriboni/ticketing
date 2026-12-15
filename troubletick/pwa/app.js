@@ -2178,6 +2178,46 @@ let plateScannerTorchOn = false;
 let plateOcrWorker = null;
 let plateTesseractLoadPromise = null;
 let lastScannedVehiclesMap = {};
+let plateDebugLines = [];
+
+function resetPlateDebugLog() {
+  plateDebugLines = [];
+  const logEl = document.getElementById('plate-scanner-debug-log');
+  const prevImg = document.getElementById('plate-scanner-debug-preview');
+  if (logEl) logEl.textContent = 'Avvio scansione...';
+  if (prevImg) {
+    prevImg.classList.add('d-none');
+    prevImg.removeAttribute('src');
+  }
+}
+
+function appendPlateDebugLog(msg) {
+  const ts = new Date().toLocaleTimeString('it-IT');
+  const line = `[${ts}] ${msg}`;
+  plateDebugLines.push(line);
+  console.log('[PLATE-OCR]', msg);
+  const logEl = document.getElementById('plate-scanner-debug-log');
+  if (logEl) {
+    logEl.textContent = plateDebugLines.join('\n');
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+}
+
+function copyPlateDebugLog() {
+  const txt = plateDebugLines.join('\n') || 'Nessun log disponibile.';
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(txt).then(() => {
+      alert('Log OCR copiato negli appunti!');
+    }).catch(() => {});
+  } else {
+    const ta = document.createElement('textarea');
+    ta.value = txt;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); alert('Log OCR copiato negli appunti!'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+}
 
 function setPlateScannerStatus(htmlMsg, progressPct = null) {
   const statusEl = document.getElementById('plate-scanner-status');
@@ -2227,7 +2267,7 @@ async function getPlateOcrWorker() {
   });
   await worker.setParameters({
     tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
-    tessedit_pageseg_mode: '7'
+    tessedit_pageseg_mode: '6'
   });
   plateOcrWorker = worker;
   return plateOcrWorker;
@@ -2457,57 +2497,79 @@ async function decodePlateFromSourceCanvas(srcCanvas) {
   const captureBtn = document.getElementById('btn-plate-capture');
   const nativeBtn = document.getElementById('btn-plate-native-photo');
   const resultInput = document.getElementById('plate-scanner-result-input');
+  const prevImg = document.getElementById('plate-scanner-debug-preview');
 
   if (captureBtn) captureBtn.disabled = true;
   if (nativeBtn) nativeBtn.disabled = true;
 
+  appendPlateDebugLog(`Canvas sorgente: ${srcCanvas.width}x${srcCanvas.height}px`);
+  if (prevImg) {
+    try {
+      prevImg.src = srcCanvas.toDataURL('image/jpeg', 0.85);
+      prevImg.classList.remove('d-none');
+    } catch (e) {}
+  }
+
   try {
     setPlateScannerStatus('<i class="bi bi-hourglass-split text-warning me-1"></i> Caricamento motore OCR...', 15);
     const worker = await getPlateOcrWorker();
+    appendPlateDebugLog('Worker Tesseract.js pronto.');
 
-    // Passate multi-angolo e multi-contrasto per gestire targhe inclinate o con riflessi
+    // Passate multi-modalità e multi-angolo:
+    // 1) Scala di grigi ad alto contrasto con PSM 6 (blocco) e PSM 11 (testo sparso)
+    // 2) Binarizzazione Otsu a 0°
+    // 3) Rotazioni -8° e +8° per compensare inclinazioni del telefono/targa
     const passes = [
-      { angle: 0, binarize: true, label: '0° (contrasto alto)' },
-      { angle: 0, binarize: false, label: '0° (scala grigi)' },
-      { angle: -10, binarize: true, label: '-10°' },
-      { angle: 10, binarize: true, label: '+10°' }
+      { angle: 0, binarize: false, psm: '6', label: '0° grigi PSM6' },
+      { angle: 0, binarize: false, psm: '11', label: '0° grigi PSM11' },
+      { angle: 0, binarize: true, psm: '6', label: '0° Otsu PSM6' },
+      { angle: -8, binarize: false, psm: '6', label: '-8° grigi PSM6' },
+      { angle: 8, binarize: false, psm: '6', label: '+8° grigi PSM6' }
     ];
 
-    let bestCandidate = { plate: '', strong: false };
+    let bestCandidate = { plate: '', strong: false, conf: -1 };
 
     for (let idx = 0; idx < passes.length; idx++) {
       const p = passes[idx];
       setPlateScannerStatus(
         `<i class="bi bi-upc-scan text-warning me-1"></i> Analisi targa (${p.label})...`,
-        20 + idx * 20
+        20 + idx * 15
       );
+      await worker.setParameters({ tessedit_pageseg_mode: p.psm });
       const procCanvas = preprocessPlateCanvas(srcCanvas, p.angle, p.binarize);
       const { data } = await worker.recognize(procCanvas);
-      const cand = extractBestPlateCandidate(data && data.text ? data.text : '');
+      const rawText = (data && data.text ? data.text : '').replace(/\s+/g, ' ').trim();
+      const conf = data && typeof data.confidence === 'number' ? Math.round(data.confidence) : 0;
+      const cand = extractBestPlateCandidate(rawText);
+      appendPlateDebugLog(`Pass [${p.label}] -> raw="${rawText}" (conf=${conf}%) -> cand="${cand.plate}" (strong=${cand.strong})`);
+
       if (cand.strong) {
-        bestCandidate = cand;
+        bestCandidate = { ...cand, conf };
         break;
       }
-      if (cand.plate && cand.plate.length > bestCandidate.plate.length) {
-        bestCandidate = cand;
+      if (cand.plate && (cand.plate.length > bestCandidate.plate.length || (cand.plate.length === bestCandidate.plate.length && conf > bestCandidate.conf))) {
+        bestCandidate = { ...cand, conf };
       }
     }
 
     if (bestCandidate.plate) {
       if (resultInput) resultInput.value = bestCandidate.plate;
+      appendPlateDebugLog(`Miglior candidato selezionato: "${bestCandidate.plate}"`);
       setPlateScannerStatus(
         `<i class="bi bi-check-circle-fill text-success me-1"></i> Targa decodificata: <strong>${bestCandidate.plate}</strong>. Ricerca nel database automezzi...`,
         95
       );
       await searchPlateInDb(bestCandidate.plate);
     } else {
+      appendPlateDebugLog('Nessun candidato valido estratto in tutte le passate.');
       setPlateScannerStatus(
-        '<i class="bi bi-exclamation-triangle-fill text-warning me-1"></i> Nessuna targa leggibile rilevata. Avvicinati leggermente, riprova oppure digitala nel campo sotto.',
+        '<i class="bi bi-exclamation-triangle-fill text-warning me-1"></i> Nessuna targa leggibile rilevata. Apri il <strong>Log diagnostico OCR</strong> sotto per vedere lo scatto catturato, oppure riprova.',
         null
       );
     }
   } catch (err) {
     console.error('Errore decodifica OCR targa:', err);
+    appendPlateDebugLog(`ERRORE OCR: ${err && err.message ? err.message : String(err)}`);
     setPlateScannerStatus(
       `<i class="bi bi-x-circle-fill text-danger me-1"></i> Errore OCR: ${err.message || 'riprova o inserisci la targa manualmente.'}`,
       null
@@ -2519,23 +2581,53 @@ async function decodePlateFromSourceCanvas(srcCanvas) {
 }
 
 async function captureAndDecodePlate() {
+  resetPlateDebugLog();
   const videoEl = document.getElementById('plate-scanner-video');
+  const reticleEl = document.getElementById('plate-scanner-reticle');
   const canvasEl = document.getElementById('plate-scanner-canvas');
   if (!videoEl || !canvasEl || !videoEl.videoWidth || !videoEl.videoHeight) {
+    appendPlateDebugLog('Video non pronto (videoWidth/videoHeight = 0).');
     setPlateScannerStatus('<i class="bi bi-exclamation-triangle-fill text-warning me-1"></i> Fotocamera non ancora pronta. Attendi un istante o usa "Foto Nativa".', null);
     return;
   }
 
-  // Ritaglia l'area centrale del mirino (78% larghezza x 34% altezza)
   const vw = videoEl.videoWidth;
   const vh = videoEl.videoHeight;
-  const cropW = Math.round(vw * 0.78);
-  const cropH = Math.round(vh * 0.34);
-  const cropX = Math.round((vw - cropW) / 2);
-  const cropY = Math.round((vh - cropH) / 2);
+  let cropX, cropY, cropW, cropH;
 
-  canvasEl.width = cropW;
-  canvasEl.height = cropH;
+  // Mappa esattamente le coordinate visibili del mirino tenendo conto di object-fit: cover
+  const vRect = videoEl.getBoundingClientRect();
+  const rRect = reticleEl ? reticleEl.getBoundingClientRect() : null;
+
+  if (rRect && vRect.width > 0 && vRect.height > 0 && rRect.width > 0 && rRect.height > 0) {
+    const scale = Math.max(vRect.width / vw, vRect.height / vh);
+    const renderedW = vw * scale;
+    const renderedH = vh * scale;
+    const offsetX = (renderedW - vRect.width) / 2;
+    const offsetY = (renderedH - vRect.height) / 2;
+
+    const relLeft = (rRect.left - vRect.left) + offsetX;
+    const relTop = (rRect.top - vRect.top) + offsetY;
+
+    // Aggiungi un piccolo margine (8%) attorno al mirino per non tagliare lettere ai bordi
+    const padX = (rRect.width / scale) * 0.08;
+    const padY = (rRect.height / scale) * 0.12;
+
+    cropX = Math.max(0, Math.round(relLeft / scale - padX));
+    cropY = Math.max(0, Math.round(relTop / scale - padY));
+    cropW = Math.min(vw - cropX, Math.round(rRect.width / scale + padX * 2));
+    cropH = Math.min(vh - cropY, Math.round(rRect.height / scale + padY * 2));
+    appendPlateDebugLog(`Video ${vw}x${vh} (box ${Math.round(vRect.width)}x${Math.round(vRect.height)}) -> crop mirino x=${cropX}, y=${cropY}, w=${cropW}, h=${cropH}`);
+  } else {
+    cropW = Math.round(vw * 0.82);
+    cropH = Math.round(vh * 0.42);
+    cropX = Math.round((vw - cropW) / 2);
+    cropY = Math.round((vh - cropH) / 2);
+    appendPlateDebugLog(`Video ${vw}x${vh} -> crop fallback x=${cropX}, y=${cropY}, w=${cropW}, h=${cropH}`);
+  }
+
+  canvasEl.width = Math.max(1, cropW);
+  canvasEl.height = Math.max(1, cropH);
   const ctx = canvasEl.getContext('2d');
   ctx.drawImage(videoEl, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
 
@@ -2543,6 +2635,8 @@ async function captureAndDecodePlate() {
 }
 
 function handlePlateNativeFile(file) {
+  resetPlateDebugLog();
+  appendPlateDebugLog(`Foto nativa selezionata: ${file.name} (${Math.round(file.size / 1024)} KB)`);
   const canvasEl = document.getElementById('plate-scanner-canvas');
   if (!canvasEl) return;
 
