@@ -12,7 +12,8 @@ const ASSETS_TO_CACHE = [
   './app.js',
   './style.css',
   './manifest.json',
-  './icon-192.png'
+  './icon-192.png',
+  './icon-512.png'
 ];
 
 // 1. Installazione: Scarica le risorse e attiva immediatamente il nuovo worker

@@ -15,10 +15,9 @@
   <!-- Script di Versione Centralizzata (Unico Punto di Modifica) -->
   <script src="./version.js"></script>
 
-  <!-- PWA Meta Tags & Manifest con Versione Dinamica -->
-  <script>
-    document.write('<link rel="manifest" href="./manifest.json?v=' + (window.APP_VERSION || '1.0.0') + '">');
-  </script>
+  <!-- PWA Meta Tags & Manifest statico (compatibile con Chrome installability) -->
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <meta name="theme-color" content="#0d6efd">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -834,23 +833,36 @@
           <!-- Form Card -->
           <ion-card class="dashboard-card m-0 p-3 p-md-4 border-top border-4 border-primary shadow-lg">
             <form id="booking-auto-form">
-              <!-- 1. Sede di Partenza -->
+              <!-- 1. Conducente -->
+              <div id="booking-driver-email-container" class="mb-3">
+                <label for="booking-email-conducente" class="form-label-custom">
+                  <i class="bi bi-person-fill text-primary me-1"></i> 1. Conducente <span class="text-danger">*</span>
+                </label>
+                <select id="booking-email-conducente" class="form-select-custom" required>
+                  <option value="" disabled selected>Caricamento conducenti...</option>
+                </select>
+                <div class="form-text-custom mt-1 text-muted">
+                  Indica se prenoti per te stesso o per un collega di reparto.
+                </div>
+              </div>
+
+              <!-- 2. Sede di Partenza -->
               <div class="mb-3">
                 <label for="booking-sede-select" class="form-label-custom">
-                  <i class="bi bi-geo-alt-fill text-danger me-1"></i> 1. Sede di Partenza
+                  <i class="bi bi-geo-alt-fill text-danger me-1"></i> 2. Sede di Partenza <span class="text-danger">*</span>
                 </label>
                 <select id="booking-sede-select" class="form-select-custom" required>
                   <option value="" disabled selected>Caricamento sedi...</option>
                 </select>
                 <div class="form-text-custom mt-1 text-muted">
-                  Seleziona la sede presso cui ritirare l'autoveicolo.
+                  Preimpostata di default sulla sede assegnata al conducente.
                 </div>
               </div>
 
-              <!-- 2. Data Viaggio -->
+              <!-- 3. Data Viaggio -->
               <div class="mb-3">
                 <label for="booking-data-input" class="form-label-custom">
-                  <i class="bi bi-calendar3 text-info me-1"></i> 2. Data Viaggio
+                  <i class="bi bi-calendar3 text-info me-1"></i> 3. Data Viaggio <span class="text-danger">*</span>
                 </label>
                 <input type="date" id="booking-data-input" class="form-input-custom" required>
                 <div class="form-text-custom mt-1 text-muted">
@@ -858,11 +870,11 @@
                 </div>
               </div>
 
-              <!-- 3. Fascia Oraria (Partenza & Riconsegna) -->
+              <!-- 4 & 5. Orario di Partenza e Ora di Riconsegna -->
               <div class="row g-2 mb-3">
                 <div class="col-6">
                   <label for="booking-ora-partenza-select" class="form-label-custom">
-                    <i class="bi bi-clock-fill text-success me-1"></i> Ora Partenza
+                    <i class="bi bi-clock-fill text-success me-1"></i> 4. Orario Partenza <span class="text-danger">*</span>
                   </label>
                   <select id="booking-ora-partenza-select" class="form-select-custom" required>
                     <option value="" disabled selected>Ora...</option>
@@ -870,7 +882,7 @@
                 </div>
                 <div class="col-6">
                   <label for="booking-ora-riconsegna-select" class="form-label-custom">
-                    <i class="bi bi-clock-history text-warning me-1"></i> Ora Riconsegna
+                    <i class="bi bi-clock-history text-warning me-1"></i> 5. Ora Riconsegna <span class="text-danger">*</span>
                   </label>
                   <select id="booking-ora-riconsegna-select" class="form-select-custom" required>
                     <option value="" disabled selected>Ora...</option>
@@ -883,11 +895,35 @@
                 </div>
               </div>
 
-              <!-- 4. Seleziona Veicolo -->
+              <!-- 6. Sede di Riconsegna -->
+              <div class="mb-3 p-3 rounded-3 border border-slate-700 bg-slate-900">
+                <div class="form-check form-switch mb-1">
+                  <input class="form-check-input" type="checkbox" role="switch" id="booking-restituzione-stessa-sede" checked>
+                  <label class="form-check-label fw-bold text-white" for="booking-restituzione-stessa-sede">
+                    <i class="bi bi-arrow-repeat text-success me-1"></i> 6. Restituzione nella sede di partenza
+                  </label>
+                </div>
+                <div class="form-text-custom text-muted mb-0">
+                  Lascia selezionato per restituire l'auto nella sede di ritiro, oppure disattivalo per indicare la sede di riconsegna (destinazione).
+                </div>
+                <div id="booking-box-sede-riconsegna" class="d-none mt-3 pt-3 border-top border-slate-700">
+                  <label for="booking-sede-arrivo-select" class="form-label-custom">
+                    <i class="bi bi-pin-map-fill text-warning me-1"></i> Sede di Riconsegna (Destinazione) <span class="text-danger">*</span>
+                  </label>
+                  <select id="booking-sede-arrivo-select" class="form-select-custom">
+                    <option value="" disabled selected>Seleziona sede di riconsegna (destinazione)...</option>
+                  </select>
+                  <div class="form-text-custom mt-1 text-muted">
+                    L'autoveicolo sarà poi disponibile per le successive prenotazioni in questa sede.
+                  </div>
+                </div>
+              </div>
+
+              <!-- 7. Seleziona Veicolo -->
               <div class="mb-3">
                 <div class="d-flex justify-content-between align-items-center mb-1">
                   <label for="booking-veicolo-select" class="form-label-custom mb-0">
-                    <i class="bi bi-car-front text-primary me-1"></i> 3. Seleziona Veicolo
+                    <i class="bi bi-car-front text-primary me-1"></i> 7. Seleziona Veicolo <span class="text-danger">*</span>
                   </label>
                   <span id="booking-vehicle-count-badge" class="badge bg-primary bg-opacity-25 text-primary border border-primary border-opacity-25 d-none">
                     -- disponibili
@@ -905,7 +941,40 @@
                   </div>
                   <div class="small text-slate-300">
                     <div><i class="bi bi-speedometer2 text-info me-1"></i> Odometro attuale: <strong id="preview-vehicle-km">--</strong> km</div>
-                    <div><i class="bi bi-geo-alt-fill text-danger me-1"></i> Posizione: <strong id="preview-vehicle-sede">--</strong></div>
+                    <div><i class="bi bi-geo-alt-fill text-danger me-1"></i> Sede prevista: <strong id="preview-vehicle-sede">--</strong></div>
+                    <div id="preview-vehicle-posizione-row" class="d-none">
+                      <i class="bi bi-pin-map-fill text-warning me-1"></i> Posizione / Stallo: <strong id="preview-vehicle-posizione" class="text-white">--</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Box Impegno Trasferimento per Prenotazione Successiva -->
+                <div id="booking-commitment-box" class="alert alert-warning border-2 border-warning rounded-3 mt-3 d-none p-3" role="alert">
+                  <div class="d-flex align-items-start gap-2">
+                    <i class="bi bi-exclamation-triangle-fill fs-4 flex-shrink-0 text-warning"></i>
+                    <div class="w-100">
+                      <strong class="d-block mb-1 text-dark">⚠️ Attenzione: Impegno di Riconsegna Richiesto</strong>
+                      <div id="booking-commitment-text" class="small text-dark mb-2"></div>
+                      <div class="p-2 bg-white rounded border border-warning">
+                        <div class="form-check">
+                          <input class="form-check-input" type="checkbox" id="booking-conferma-impegno">
+                          <label class="form-check-label fw-bold text-dark small" for="booking-conferma-impegno">
+                            Dichiaro e confermo il mio formale impegno a far pervenire il veicolo presso la sede di <span id="booking-commit-sede-nome" class="text-primary">--</span> prima della successiva prenotazione (<span id="booking-commit-data-ora" class="text-primary">--</span>).
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Box Istruzioni Autoveicolo -->
+                <div id="booking-vehicle-istruzioni-box" class="alert alert-info border-2 border-info rounded-3 mt-3 d-none p-3" role="alert">
+                  <div class="d-flex align-items-start gap-2">
+                    <i class="bi bi-info-circle-fill fs-5 flex-shrink-0 text-primary"></i>
+                    <div>
+                      <strong class="d-block mb-1 text-primary small">Istruzioni per questo autoveicolo:</strong>
+                      <div id="booking-vehicle-istruzioni-text" class="small text-dark" style="white-space: pre-line;"></div>
+                    </div>
                   </div>
                 </div>
 
@@ -924,23 +993,23 @@
                 </div>
               </div>
 
-              <!-- 5. Email Conducente (visibile se admin / fleet manager) -->
-              <div id="booking-driver-email-container" class="mb-3" style="display: none;">
-                <label for="booking-email-conducente" class="form-label-custom">
-                  <i class="bi bi-person-fill text-warning me-1"></i> Email Conducente
+              <!-- 8. Numero Passeggeri -->
+              <div class="mb-3">
+                <label for="booking-numero-passeggeri" class="form-label-custom">
+                  <i class="bi bi-people-fill text-primary me-1"></i> 8. Numero Passeggeri <span class="text-danger">*</span>
                 </label>
-                <input type="email" id="booking-email-conducente" class="form-input-custom" placeholder="email.guidatore@azienda.it">
+                <input type="number" id="booking-numero-passeggeri" class="form-input-custom" min="1" max="5" value="1" required>
                 <div class="form-text-custom mt-1 text-muted">
-                  Inserisci l'email aziendale del dipendente che guiderà il veicolo (stesso reparto).
+                  Numero totale di persone a bordo (minimo 1, massimo 5, default 1).
                 </div>
               </div>
 
-              <!-- 6. Note / Destinazione -->
+              <!-- 9. Note Viaggio -->
               <div class="mb-4">
                 <label for="booking-note-input" class="form-label-custom">
-                  <i class="bi bi-pencil-square text-info me-1"></i> Note / Destinazione
+                  <i class="bi bi-pencil-square text-info me-1"></i> 9. Note Viaggio <span class="text-muted fw-normal small">(Facoltativo)</span>
                 </label>
-                <textarea id="booking-note-input" class="form-textarea-custom" rows="2" placeholder="Es. Visita clienti a Milano, consegna campioni, ecc."></textarea>
+                <textarea id="booking-note-input" class="form-textarea-custom" rows="2" placeholder="Eventuali note sul viaggio..."></textarea>
               </div>
 
               <!-- Submit Button -->

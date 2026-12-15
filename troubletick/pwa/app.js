@@ -882,6 +882,7 @@ async function loadSedi() {
 
 function populateSediDropdowns(sedi) {
   const bookingSedeSelect = document.getElementById('booking-sede-select');
+  const bookingSedeArrivoSelect = document.getElementById('booking-sede-arrivo-select');
   const completaSedeSelect = document.getElementById('completa-sede-arrivo');
 
   if (bookingSedeSelect) {
@@ -895,6 +896,16 @@ function populateSediDropdowns(sedi) {
     });
   }
 
+  if (bookingSedeArrivoSelect) {
+    bookingSedeArrivoSelect.innerHTML = '<option value="" disabled selected>Seleziona sede di riconsegna (destinazione)...</option>';
+    sedi.forEach(s => {
+      const opt = document.createElement('option');
+      opt.value = s.sede_id;
+      opt.textContent = `${s.comune_nome ? '[' + s.comune_nome + '] ' : ''}${s.nome}`;
+      bookingSedeArrivoSelect.appendChild(opt);
+    });
+  }
+
   if (completaSedeSelect) {
     completaSedeSelect.innerHTML = '<option value="" disabled selected>Seleziona sede di riconsegna...</option>';
     sedi.forEach(s => {
@@ -903,6 +914,135 @@ function populateSediDropdowns(sedi) {
       opt.textContent = `${s.comune_nome ? '[' + s.comune_nome + '] ' : ''}${s.nome}`;
       completaSedeSelect.appendChild(opt);
     });
+  }
+}
+
+// Caricamento Elenco Conducenti / Colleghi (allineato a /autopark)
+async function loadColleghi(currentUser) {
+  const token = localStorage.getItem('pwa_auth_token');
+  const driverSelect = document.getElementById('booking-email-conducente');
+  if (!driverSelect) return [];
+
+  let colleghi = [];
+  try {
+    const res = await apiFetch('/colleghi', {
+      headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
+    });
+    if (res && res.ok) {
+      const data = await res.json();
+      colleghi = data.colleghi || [];
+    }
+  } catch (err) {
+    console.error('Errore caricamento colleghi:', err);
+  }
+
+  driverSelect.innerHTML = '';
+  const curEmail = (currentUser && currentUser.email ? currentUser.email : '').trim().toLowerCase();
+  const curUid = currentUser ? (currentUser.user_id || currentUser.id) : null;
+
+  if (colleghi.length > 0) {
+    colleghi.forEach(c => {
+      const opt = document.createElement('option');
+      opt.value = c.email || '';
+      opt.setAttribute('data-sede-id', c.sede_id ? String(c.sede_id) : '');
+      const isSelf = (curUid && String(c.user_id) === String(curUid)) ||
+                     (curEmail && (c.email || '').trim().toLowerCase() === curEmail);
+      const fullName = `${c.cognome || ''} ${c.nome || ''}`.trim() || c.username || c.email;
+      opt.textContent = `${fullName}${isSelf ? ' (Tu)' : ''} — ${c.email}`;
+      if (isSelf) opt.selected = true;
+      driverSelect.appendChild(opt);
+    });
+  } else if (currentUser && currentUser.email) {
+    const opt = document.createElement('option');
+    opt.value = currentUser.email;
+    opt.setAttribute('data-sede-id', currentUser.sede_id ? String(currentUser.sede_id) : '');
+    const fullName = `${currentUser.cognome || ''} ${currentUser.nome || ''}`.trim() || currentUser.username || currentUser.email;
+    opt.textContent = `${fullName} (Tu) — ${currentUser.email}`;
+    opt.selected = true;
+    driverSelect.appendChild(opt);
+  }
+
+  return colleghi;
+}
+
+function toggleBookingReturnLocation() {
+  const switchEl = document.getElementById('booking-restituzione-stessa-sede');
+  const boxArrivo = document.getElementById('booking-box-sede-riconsegna');
+  const selectArrivo = document.getElementById('booking-sede-arrivo-select');
+  if (!switchEl || !boxArrivo || !selectArrivo) return;
+
+  if (switchEl.checked) {
+    boxArrivo.classList.add('d-none');
+    selectArrivo.required = false;
+    selectArrivo.value = '';
+  } else {
+    boxArrivo.classList.remove('d-none');
+    selectArrivo.required = true;
+  }
+  checkSubsequentBookingCommitment();
+}
+
+function checkSubsequentBookingCommitment() {
+  const vehicleSelect = document.getElementById('booking-veicolo-select');
+  const dateInput = document.getElementById('booking-data-input');
+  const oraRiconsegna = document.getElementById('booking-ora-riconsegna-select');
+  const sedePartenza = document.getElementById('booking-sede-select');
+  const switchStessaSede = document.getElementById('booking-restituzione-stessa-sede');
+  const sedeArrivoSelect = document.getElementById('booking-sede-arrivo-select');
+
+  const commitBox = document.getElementById('booking-commitment-box');
+  const commitText = document.getElementById('booking-commitment-text');
+  const commitCheck = document.getElementById('booking-conferma-impegno');
+  const commitSedeNome = document.getElementById('booking-commit-sede-nome');
+  const commitDataOra = document.getElementById('booking-commit-data-ora');
+
+  if (!commitBox || !commitCheck) return;
+
+  const hideBox = () => {
+    commitBox.classList.add('d-none');
+    commitCheck.checked = false;
+    commitCheck.required = false;
+  };
+
+  const automezzoId = vehicleSelect ? parseInt(vehicleSelect.value) || 0 : 0;
+  const dateStr = dateInput ? dateInput.value.trim() : '';
+  const endStr = oraRiconsegna ? oraRiconsegna.value.trim() : '';
+  const sedePartenzaId = sedePartenza ? parseInt(sedePartenza.value) || 0 : 0;
+  const isStessaSede = switchStessaSede ? switchStessaSede.checked : true;
+  const effectiveSedeArrivoId = isStessaSede
+    ? sedePartenzaId
+    : (sedeArrivoSelect ? parseInt(sedeArrivoSelect.value) || 0 : 0);
+
+  if (!automezzoId || !dateStr || !endStr || !effectiveSedeArrivoId) {
+    hideBox();
+    return;
+  }
+
+  // Cerca la prima prenotazione futura successiva per lo stesso automezzo
+  let nextBooking = null;
+  for (let i = 0; i < activeTripsForOverlap.length; i++) {
+    const b = activeTripsForOverlap[i];
+    if (parseInt(b.automezzo_id) !== automezzoId || b.ora_arrivo) continue;
+    const isAfter = (b.data_viaggio > dateStr) || (b.data_viaggio === dateStr && (b.ora_partenza || '') >= endStr);
+    if (!isAfter) continue;
+    if (!nextBooking || b.data_viaggio < nextBooking.data_viaggio ||
+       (b.data_viaggio === nextBooking.data_viaggio && (b.ora_partenza || '') < (nextBooking.ora_partenza || ''))) {
+      nextBooking = b;
+    }
+  }
+
+  if (nextBooking && nextBooking.sede_partenza_id && parseInt(nextBooking.sede_partenza_id) !== effectiveSedeArrivoId) {
+    const nextSede = nextBooking.sede_partenza_nome || `Sede #${nextBooking.sede_partenza_id}`;
+    const nextWhen = `${nextBooking.data_viaggio} alle ${nextBooking.ora_partenza}`;
+    if (commitText) {
+      commitText.textContent = `Questo veicolo ha già una prenotazione successiva prevista il ${nextWhen} con partenza da "${nextSede}", diversa dalla sede di riconsegna scelta.`;
+    }
+    if (commitSedeNome) commitSedeNome.textContent = nextSede;
+    if (commitDataOra) commitDataOra.textContent = nextWhen;
+    commitBox.classList.remove('d-none');
+    commitCheck.required = true;
+  } else {
+    hideBox();
   }
 }
 
@@ -997,35 +1137,36 @@ async function openBookingForm() {
     }
   }
 
-  // Gestione campo email guidatore per admin/fleet manager
+  // Recupera info utente loggato
   const userJson = localStorage.getItem('pwa_user_info');
   let user = {};
   try { user = JSON.parse(userJson) || {}; } catch (e) {}
 
-  const userRoles = getUserRoles(user);
-  const isManagerOrAdmin = userRoles.includes('admin') || userRoles.includes('fleet_manager') || userRoles.includes('global_fleet_manager');
-
-  const driverContainer = document.getElementById('booking-driver-email-container');
-  const driverInput = document.getElementById('booking-email-conducente');
-  if (driverContainer && driverInput) {
-    if (isManagerOrAdmin) {
-      driverContainer.style.display = 'block';
-      driverInput.value = user.email || '';
-    } else {
-      driverContainer.style.display = 'none';
-      driverInput.value = user.email || '';
-    }
+  // Reset campi aggiuntivi allineati ad /autopark
+  const switchStessaSede = document.getElementById('booking-restituzione-stessa-sede');
+  if (switchStessaSede) {
+    switchStessaSede.checked = true;
+    toggleBookingReturnLocation();
   }
+  const passInput = document.getElementById('booking-numero-passeggeri');
+  if (passInput) passInput.value = '1';
+  const noteInput = document.getElementById('booking-note-input');
+  if (noteInput) noteInput.value = '';
 
-  // Caricamento sedi e veicoli
-  await Promise.all([loadSedi(), loadBookingData()]);
+  // Caricamento sedi, veicoli e colleghi in parallelo
+  await Promise.all([loadSedi(), loadBookingData(), loadColleghi(user)]);
 
-  // Seleziona la sede dell'utente se disponibile
+  // Preimposta la sede di partenza in base al conducente selezionato (o sede utente)
   const sedeSelect = document.getElementById('booking-sede-select');
-  if (sedeSelect && user.sede_id) {
-    sedeSelect.value = user.sede_id;
-  } else if (sedeSelect && currentAvailableSedi.length > 0 && !sedeSelect.value) {
-    // Seleziona la prima sede valida
+  const driverSelect = document.getElementById('booking-email-conducente');
+  const selectedDriverOpt = driverSelect && driverSelect.options[driverSelect.selectedIndex];
+  const driverSedeId = selectedDriverOpt ? selectedDriverOpt.getAttribute('data-sede-id') : '';
+  const targetSedeId = driverSedeId || user.sede_id || '';
+
+  if (sedeSelect && targetSedeId) {
+    sedeSelect.value = String(targetSedeId);
+  }
+  if (sedeSelect && currentAvailableSedi.length > 0 && !sedeSelect.value) {
     sedeSelect.value = currentAvailableSedi[0].sede_id;
   }
 
@@ -1103,6 +1244,8 @@ function updateBookingVehicleOptions() {
     opt.setAttribute('data-sede', v.sede_attuale_nome || v.sede_assegnata_nome || 'Sede di partenza');
     opt.setAttribute('data-modello', `${v.marca_nome || ''} ${v.modello || ''}`.trim());
     opt.setAttribute('data-targa', v.targa || '');
+    opt.setAttribute('data-posizione', v.posizione_parcheggio || '');
+    opt.setAttribute('data-istruzioni', v.istruzioni || '');
 
     // Veicoli realmente non disponibili: In Manutenzione, escluso prenotazione, o In Uso (viaggio avviato)
     const isHardUnavailable = (v.escluso_prenotazione === 1) ||
@@ -1165,6 +1308,10 @@ function updateVehiclePreviewDetails() {
   const plateEl = document.getElementById('preview-vehicle-plate');
   const kmEl = document.getElementById('preview-vehicle-km');
   const sedeEl = document.getElementById('preview-vehicle-sede');
+  const posRow = document.getElementById('preview-vehicle-posizione-row');
+  const posEl = document.getElementById('preview-vehicle-posizione');
+  const istrBox = document.getElementById('booking-vehicle-istruzioni-box');
+  const istrText = document.getElementById('booking-vehicle-istruzioni-text');
 
   if (!vehicleSelect || !previewBox) return;
 
@@ -1174,10 +1321,35 @@ function updateVehiclePreviewDetails() {
     if (plateEl) plateEl.textContent = opt.getAttribute('data-targa') || 'N/D';
     if (kmEl) kmEl.textContent = opt.getAttribute('data-km') || '--';
     if (sedeEl) sedeEl.textContent = opt.getAttribute('data-sede') || '--';
+
+    const posizione = (opt.getAttribute('data-posizione') || '').trim();
+    if (posRow && posEl) {
+      if (posizione) {
+        posEl.textContent = posizione;
+        posRow.classList.remove('d-none');
+      } else {
+        posRow.classList.add('d-none');
+      }
+    }
+
+    const istruzioni = (opt.getAttribute('data-istruzioni') || '').trim();
+    if (istrBox && istrText) {
+      if (istruzioni) {
+        istrText.textContent = istruzioni;
+        istrBox.classList.remove('d-none');
+      } else {
+        istrBox.classList.add('d-none');
+      }
+    }
+
     previewBox.classList.remove('d-none');
   } else {
     previewBox.classList.add('d-none');
+    if (posRow) posRow.classList.add('d-none');
+    if (istrBox) istrBox.classList.add('d-none');
   }
+
+  checkSubsequentBookingCommitment();
 }
 
 // Invio Form Prenotazione al Backend REST API
@@ -1186,24 +1358,42 @@ async function submitBookingForm(e) {
   hideBookingAlert();
 
   const sedeSelect = document.getElementById('booking-sede-select');
+  const switchStessaSede = document.getElementById('booking-restituzione-stessa-sede');
+  const sedeArrivoSelect = document.getElementById('booking-sede-arrivo-select');
   const dateInput = document.getElementById('booking-data-input');
   const oraPartenza = document.getElementById('booking-ora-partenza-select');
   const oraRiconsegna = document.getElementById('booking-ora-riconsegna-select');
   const vehicleSelect = document.getElementById('booking-veicolo-select');
   const driverInput = document.getElementById('booking-email-conducente');
+  const passInput = document.getElementById('booking-numero-passeggeri');
+  const commitBox = document.getElementById('booking-commitment-box');
+  const commitCheck = document.getElementById('booking-conferma-impegno');
   const noteInput = document.getElementById('booking-note-input');
   const submitBtn = document.getElementById('btn-submit-booking');
 
   const sedeId = sedeSelect ? parseInt(sedeSelect.value) : 0;
+  const isStessaSede = switchStessaSede ? switchStessaSede.checked : true;
+  const sedeArrivoId = isStessaSede ? sedeId : (sedeArrivoSelect ? parseInt(sedeArrivoSelect.value) : 0);
   const dataViaggio = dateInput ? dateInput.value.trim() : '';
   const oraP = oraPartenza ? oraPartenza.value.trim() : '';
   const oraR = oraRiconsegna ? oraRiconsegna.value.trim() : '';
   const automezzoId = vehicleSelect ? parseInt(vehicleSelect.value) : 0;
   const emailConducente = driverInput ? driverInput.value.trim() : '';
+  const numeroPasseggeri = passInput ? parseInt(passInput.value) : 1;
+  const commitmentRequired = commitBox && !commitBox.classList.contains('d-none');
+  const confermaImpegno = commitCheck ? commitCheck.checked : false;
   const note = noteInput ? noteInput.value.trim() : '';
 
+  if (!emailConducente) {
+    showBookingAlert('Seleziona un conducente valido.');
+    return;
+  }
   if (!sedeId) {
     showBookingAlert('Seleziona una sede di partenza valida.');
+    return;
+  }
+  if (!isStessaSede && !sedeArrivoId) {
+    showBookingAlert('Seleziona la sede di riconsegna (destinazione).');
     return;
   }
   if (!dataViaggio) {
@@ -1222,14 +1412,25 @@ async function submitBookingForm(e) {
     showBookingAlert('Seleziona un veicolo aziendale disponibile.');
     return;
   }
+  if (isNaN(numeroPasseggeri) || numeroPasseggeri < 1 || numeroPasseggeri > 5) {
+    showBookingAlert('Il numero di passeggeri deve essere compreso tra 1 e 5.');
+    return;
+  }
+  if (commitmentRequired && !confermaImpegno) {
+    showBookingAlert('Per procedere è obbligatorio confermare l\'impegno di riconsegna del veicolo per la prenotazione successiva.');
+    return;
+  }
 
   const payload = {
     sede_partenza_id: sedeId,
+    sede_arrivo_id: sedeArrivoId,
     data_viaggio: dataViaggio,
     ora_partenza: oraP,
     ora_riconsegna_prevista: oraR,
     automezzo_id: automezzoId,
     email_conducente: emailConducente || undefined,
+    numero_passeggeri: numeroPasseggeri,
+    conferma_impegno_trasferimento: commitmentRequired ? confermaImpegno : false,
     note: note || undefined
   };
 
@@ -1723,6 +1924,29 @@ document.addEventListener('DOMContentLoaded', () => {
   const bookingOraRiconsegna = document.getElementById('booking-ora-riconsegna-select');
   if (bookingOraRiconsegna) {
     bookingOraRiconsegna.addEventListener('change', () => updateBookingVehicleOptions());
+  }
+
+  const bookingDriverSelect = document.getElementById('booking-email-conducente');
+  if (bookingDriverSelect) {
+    bookingDriverSelect.addEventListener('change', () => {
+      const opt = bookingDriverSelect.options[bookingDriverSelect.selectedIndex];
+      const driverSedeId = opt ? opt.getAttribute('data-sede-id') : '';
+      const sedeSelect = document.getElementById('booking-sede-select');
+      if (sedeSelect && driverSedeId) {
+        sedeSelect.value = String(driverSedeId);
+        updateBookingVehicleOptions();
+      }
+    });
+  }
+
+  const bookingSwitchStessaSede = document.getElementById('booking-restituzione-stessa-sede');
+  if (bookingSwitchStessaSede) {
+    bookingSwitchStessaSede.addEventListener('change', () => toggleBookingReturnLocation());
+  }
+
+  const bookingSedeArrivo = document.getElementById('booking-sede-arrivo-select');
+  if (bookingSedeArrivo) {
+    bookingSedeArrivo.addEventListener('change', () => checkSubsequentBookingCommitment());
   }
 
   const bookingVeicoloSelect = document.getElementById('booking-veicolo-select');

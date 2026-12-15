@@ -180,7 +180,23 @@ class PrenotazioneCreateRequest(BaseModel):
     conferma_impegno_trasferimento: Optional[bool] = False
     destinazione: Optional[str] = None
     email_conducente: Optional[str] = None
+    numero_passeggeri: Optional[int] = 1
     note: Optional[str] = None
+
+
+class CollegaItem(BaseModel):
+    user_id: int
+    nome: Optional[str] = ""
+    cognome: Optional[str] = ""
+    email: str
+    username: Optional[str] = ""
+    reparto_id: Optional[int] = None
+    sede_id: Optional[int] = None
+
+
+class ColleghiListResponse(BaseModel):
+    totale: int
+    colleghi: List[CollegaItem]
 
 class PrenotazioneCompletaRequest(BaseModel):
     km_finali: int
@@ -223,6 +239,8 @@ class AutomezzoResponse(BaseModel):
     fornitore: Optional[str] = ""
     classe_euro: Optional[str] = ""
     escluso_prenotazione: Optional[int] = 0
+    posizione_parcheggio: Optional[str] = ""
+    istruzioni: Optional[str] = ""
     tags: Optional[List[TagInfo]] = []
     # Campi per visualizzazione scheda mezzo live
     active_viaggio_id: Optional[int] = None
@@ -541,6 +559,8 @@ def get_automezzi(
                        a.sede_attuale_id, COALESCE(s_att.nome, '') as sede_attuale_nome,
                        a.reparto_assegnato_id, COALESCE(r.nome, '') as reparto_assegnato_nome,
                        a.fornitore, a.classe_euro, COALESCE(a.escluso_prenotazione, 0) as escluso_prenotazione,
+                       COALESCE(a.posizione_parcheggio, '') as posizione_parcheggio,
+                       COALESCE(a.messaggio_carpooling, '') as istruzioni,
                        (SELECT v.viaggio_id FROM viaggi_automezzi v 
                         WHERE v.automezzo_id = a.automezzo_id 
                           AND (v.ora_arrivo IS NULL OR v.ora_arrivo = '') 
@@ -689,6 +709,8 @@ def get_automezzi(
                     fornitore=r["fornitore"] or "",
                     classe_euro=r["classe_euro"] or "",
                     escluso_prenotazione=r["escluso_prenotazione"] or 0,
+                    posizione_parcheggio=(r.get("posizione_parcheggio") or "").strip(),
+                    istruzioni=(r.get("istruzioni") or "").strip(),
                     tags=tags_map.get(r["automezzo_id"], []),
                     active_viaggio_id=r.get("active_viaggio_id"),
                     active_viaggio_data=r.get("active_viaggio_data"),
@@ -738,6 +760,8 @@ def get_automezzo_detail(automezzo_id: int, user: dict = Depends(get_current_use
                        a.sede_attuale_id, COALESCE(s_att.nome, '') as sede_attuale_nome,
                        a.reparto_assegnato_id, COALESCE(r.nome, '') as reparto_assegnato_nome,
                        a.fornitore, a.classe_euro, COALESCE(a.escluso_prenotazione, 0) as escluso_prenotazione,
+                       COALESCE(a.posizione_parcheggio, '') as posizione_parcheggio,
+                       COALESCE(a.messaggio_carpooling, '') as istruzioni,
                        (SELECT v.viaggio_id FROM viaggi_automezzi v 
                         WHERE v.automezzo_id = a.automezzo_id 
                           AND (v.ora_arrivo IS NULL OR v.ora_arrivo = '') 
@@ -914,6 +938,67 @@ def get_sedi(user: dict = Depends(get_current_user)):
     return SediListResponse(totale=len(sedi), sedi=sedi)
 
 
+@app.get("/api/colleghi", response_model=ColleghiListResponse)
+@app.get("/colleghi", response_model=ColleghiListResponse)
+def get_colleghi(user: dict = Depends(get_current_user)):
+    uid = user.get("user_id", 0)
+    role = user.get("ruolo", "normale")
+    user_roles = user.get("roles") or [role]
+    is_admin_or_global = any(r in ("admin", "global_fleet_manager") for r in user_roles) or role in ("admin", "global_fleet_manager")
+
+    colleghi = []
+    try:
+        with engine.connect() as conn:
+            user_rep_row = conn.execute(text("SELECT reparto_id FROM users WHERE user_id = :uid"), {"uid": uid}).first()
+            user_reparto_id = user_rep_row.reparto_id if user_rep_row else None
+
+            if is_admin_or_global:
+                rows = conn.execute(text("""
+                    SELECT user_id, nome, cognome, email, username, reparto_id, sede_id
+                    FROM users
+                    WHERE attivo = 1 AND email IS NOT NULL AND TRIM(email) != ''
+                    ORDER BY cognome ASC, nome ASC, username ASC
+                """)).mappings().all()
+            elif user_reparto_id is not None:
+                rows = conn.execute(text("""
+                    SELECT user_id, nome, cognome, email, username, reparto_id, sede_id
+                    FROM users
+                    WHERE attivo = 1 AND reparto_id = :rep_id AND email IS NOT NULL AND TRIM(email) != ''
+                    ORDER BY cognome ASC, nome ASC, username ASC
+                """), {"rep_id": user_reparto_id}).mappings().all()
+            else:
+                rows = conn.execute(text("""
+                    SELECT user_id, nome, cognome, email, username, reparto_id, sede_id
+                    FROM users
+                    WHERE user_id = :uid AND attivo = 1
+                """), {"uid": uid}).mappings().all()
+
+            colleghi_raw = [dict(r) for r in rows]
+            if not any(c.get("user_id") == uid for c in colleghi_raw):
+                curr_u = conn.execute(text("""
+                    SELECT user_id, nome, cognome, email, username, reparto_id, sede_id
+                    FROM users WHERE user_id = :uid
+                """), {"uid": uid}).mappings().first()
+                if curr_u and (curr_u.get("email") or "").strip():
+                    colleghi_raw.insert(0, dict(curr_u))
+
+            for c_row in colleghi_raw:
+                colleghi.append(CollegaItem(
+                    user_id=c_row["user_id"],
+                    nome=c_row.get("nome") or "",
+                    cognome=c_row.get("cognome") or "",
+                    email=(c_row.get("email") or "").strip(),
+                    username=c_row.get("username") or "",
+                    reparto_id=c_row.get("reparto_id"),
+                    sede_id=c_row.get("sede_id")
+                ))
+    except Exception as e:
+        api_logger.error("[COLLEGHI ERROR] Errore recupero colleghi per utente ID %s: %s", uid, e, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Errore recupero colleghi: {str(e)}")
+
+    return ColleghiListResponse(totale=len(colleghi), colleghi=colleghi)
+
+
 @app.get("/api/prenotazioni", response_model=PrenotazioniListResponse)
 @app.get("/prenotazioni", response_model=PrenotazioniListResponse)
 @app.get("/api/viaggi/miei", response_model=PrenotazioniListResponse)
@@ -1051,6 +1136,12 @@ def create_prenotazione(req: PrenotazioneCreateRequest, background_tasks: Backgr
     automezzo_id = int(req.automezzo_id)
     destinazione = (req.destinazione or "").strip()
     note = (req.note or "").strip()
+    try:
+        num_passeggeri = int(req.numero_passeggeri if req.numero_passeggeri is not None else 1)
+    except (ValueError, TypeError):
+        num_passeggeri = 1
+    if num_passeggeri < 1 or num_passeggeri > 5:
+        raise HTTPException(status_code=400, detail="Il numero di passeggeri deve essere compreso tra 1 e 5.")
 
     now = datetime.now()
     today_str = now.strftime("%Y-%m-%d")
@@ -1075,9 +1166,9 @@ def create_prenotazione(req: PrenotazioneCreateRequest, background_tasks: Backgr
         api_logger.warning("[BOOKING REJECTED] Ora riconsegna non valida (%s <= %s) da utente ID %s", ora_riconsegna, ora_partenza, uid)
         raise HTTPException(status_code=400, detail="L'ora di riconsegna deve essere successiva all'ora di partenza.")
 
-    # Risoluzione email conducente
-    is_fleet_or_admin = any(r in ("admin", "fleet_manager", "global_fleet_manager") for r in user_roles) or role in ("admin", "fleet_manager", "global_fleet_manager")
-    if is_fleet_or_admin and req.email_conducente and req.email_conducente.strip():
+    # Risoluzione email conducente (allineato a /autopark: anche utenti standard possono prenotare per colleghi dello stesso reparto)
+    is_admin_or_global = any(r in ("admin", "global_fleet_manager") for r in user_roles) or role in ("admin", "global_fleet_manager")
+    if req.email_conducente and req.email_conducente.strip():
         final_email = req.email_conducente.strip().lower()
     else:
         final_email = current_email
@@ -1098,12 +1189,12 @@ def create_prenotazione(req: PrenotazioneCreateRequest, background_tasks: Backgr
                 api_logger.warning("[BOOKING REJECTED] Nessun utente attivo trovato per email conducente '%s'", final_email)
                 raise HTTPException(status_code=404, detail="Nessun utente attivo trovato con l'email del conducente indicata.")
 
-            # Controllo reparto per fleet_manager
-            if "fleet_manager" in user_roles and not any(r in ("admin", "global_fleet_manager") for r in user_roles):
-                fm_reparto_id = conn.execute(text("SELECT reparto_id FROM users WHERE user_id = :uid"), {"uid": uid}).scalar()
-                if driver["reparto_id"] != fm_reparto_id:
-                    api_logger.warning("[BOOKING REJECTED] Fleet Manager ID %s ha tentato prenotazione per conducente di altro reparto (Driver Reparto: %s, FM Reparto: %s)", uid, driver["reparto_id"], fm_reparto_id)
-                    raise HTTPException(status_code=403, detail="Puoi prenotare solo per utenti appartenenti al tuo stesso reparto.")
+            # Controllo reparto: utenti standard e fleet_manager possono prenotare solo per colleghi dello stesso reparto
+            if not is_admin_or_global and driver["user_id"] != uid:
+                user_reparto_id = conn.execute(text("SELECT reparto_id FROM users WHERE user_id = :uid"), {"uid": uid}).scalar()
+                if user_reparto_id is None or driver["reparto_id"] != user_reparto_id:
+                    api_logger.warning("[BOOKING REJECTED] Utente ID %s ha tentato prenotazione per conducente di altro reparto (Driver Reparto: %s, User Reparto: %s)", uid, driver["reparto_id"], user_reparto_id)
+                    raise HTTPException(status_code=403, detail="Puoi selezionare solo colleghi appartenenti al tuo stesso reparto.")
 
             # Controllo veicolo
             car = conn.execute(text("""
@@ -1195,15 +1286,16 @@ def create_prenotazione(req: PrenotazioneCreateRequest, background_tasks: Backgr
                 s_dest = conn.execute(text("SELECT nome FROM sedi WHERE sede_id = :sid"), {"sid": sede_arrivo_id}).first()
                 destinazione = s_dest.nome if s_dest and s_dest.nome else "Sede aziendale"
 
+            prenotato_da_id = uid if driver["user_id"] != uid else None
             res = conn.execute(text("""
                 INSERT INTO viaggi_automezzi (
                     automezzo_id, data_viaggio, ora_partenza, ora_riconsegna_prevista, ora_arrivo,
                     km_iniziali, km_finali, sede_partenza_id, sede_arrivo_id, destinazione, user_id, email_conducente,
-                    ora_partenza_effettiva, note
+                    ora_partenza_effettiva, note, prenotato_da_id, numero_passeggeri
                 ) VALUES (
                     :automezzo_id, :data_viaggio, :ora_partenza, :ora_riconsegna_prevista, NULL,
                     :km_iniziali, NULL, :sede_partenza_id, :sede_arrivo_id, :destinazione, :user_id, :email_conducente,
-                    NULL, :note
+                    NULL, :note, :prenotato_da_id, :numero_passeggeri
                 )
             """), {
                 "automezzo_id": automezzo_id,
@@ -1216,7 +1308,9 @@ def create_prenotazione(req: PrenotazioneCreateRequest, background_tasks: Backgr
                 "destinazione": destinazione,
                 "user_id": driver["user_id"],
                 "email_conducente": driver["email"],
-                "note": note
+                "note": note,
+                "prenotato_da_id": prenotato_da_id,
+                "numero_passeggeri": num_passeggeri
             })
             new_id = res.lastrowid
 
