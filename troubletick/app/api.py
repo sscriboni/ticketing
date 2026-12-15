@@ -1,10 +1,12 @@
 import os
 import sys
+import time
+import hashlib
 import secrets
 import logging
 from logging.handlers import RotatingFileHandler
 from typing import Optional, Dict, Any, List
-from datetime import datetime
+from datetime import datetime, timedelta
 from fastapi import FastAPI, HTTPException, Header, Depends, status, Request, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -60,20 +62,162 @@ except ImportError:
 import bcrypt
 
 # Inizializzazione FastAPI Backend per la PWA Ionic SPA
+# Disabilita /docs, /redoc e /openapi.json in produzione per evitare fingerprinting degli endpoint
+ENABLE_API_DOCS = os.getenv("ENABLE_API_DOCS", "0") == "1"
 app = FastAPI(
     title="Troubletick PWA Backend API",
     description="API REST Python per la Single Page Application PWA (Ionic Framework) con supporto ruoli multipli",
-    version="1.1.0"
+    version="1.2.0",
+    docs_url="/docs" if ENABLE_API_DOCS else None,
+    redoc_url="/redoc" if ENABLE_API_DOCS else None,
+    openapi_url="/openapi.json" if ENABLE_API_DOCS else None,
 )
 
-# Abilitazione CORS per la comunicazione tra Frontend SPA e Backend API
+# Abilitazione CORS ristretto ai soli domini autorizzati (configurabile da config.json)
+DEFAULT_CORS_ORIGINS = [
+    "https://webapp.aslal.it",
+    "http://webapp.aslal.it",
+    "http://srvwebintra02.aslal.local",
+    "https://srvwebintra02.aslal.local",
+    "http://localhost:5002",
+    "http://localhost:8000",
+    "http://127.0.0.1:5002",
+    "http://127.0.0.1:8000",
+]
+ALLOWED_CORS_ORIGINS = CFG.get("pwa_cors_origins") if isinstance(CFG.get("pwa_cors_origins"), list) and CFG.get("pwa_cors_origins") else DEFAULT_CORS_ORIGINS
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _get_client_ip(request: Optional[Request]) -> str:
+    if not request:
+        return "127.0.0.1"
+    xff = request.headers.get("x-forwarded-for") or request.headers.get("X-Forwarded-For")
+    if xff:
+        first_ip = xff.split(",")[0].strip()
+        if first_ip:
+            return first_ip[:64]
+    return (request.client.host if request.client else "127.0.0.1")[:64]
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+# Rate limiting anti brute-force su /api/login (sliding window in memoria)
+LOGIN_WINDOW_SECONDS = 300
+LOGIN_MAX_ATTEMPTS_PER_USER_IP = 5
+LOGIN_MAX_ATTEMPTS_PER_IP = 15
+_FAILED_LOGINS_USER_IP: Dict[str, List[float]] = {}
+_FAILED_LOGINS_IP: Dict[str, List[float]] = {}
+
+
+def _prune_attempts(store: Dict[str, List[float]], key: str, now_ts: float) -> List[float]:
+    cutoff = now_ts - LOGIN_WINDOW_SECONDS
+    arr = [t for t in store.get(key, []) if t > cutoff]
+    if arr:
+        store[key] = arr
+    else:
+        store.pop(key, None)
+    return arr
+
+
+def _check_login_rate_limit(client_ip: str, username: str) -> None:
+    now_ts = time.time()
+    user_key = f"{client_ip}|{(username or '').strip().lower()}"
+    ip_attempts = _prune_attempts(_FAILED_LOGINS_IP, client_ip, now_ts)
+    user_attempts = _prune_attempts(_FAILED_LOGINS_USER_IP, user_key, now_ts)
+    if len(user_attempts) >= LOGIN_MAX_ATTEMPTS_PER_USER_IP or len(ip_attempts) >= LOGIN_MAX_ATTEMPTS_PER_IP:
+        api_logger.warning("[RATE LIMIT] Bloccato tentativo login per '%s' da IP %s (ip=%d, user_ip=%d)", username, client_ip, len(ip_attempts), len(user_attempts))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Troppi tentativi di accesso falliti. Riprova tra qualche minuto.",
+        )
+
+
+def _record_failed_login(client_ip: str, username: str) -> None:
+    now_ts = time.time()
+    user_key = f"{client_ip}|{(username or '').strip().lower()}"
+    _FAILED_LOGINS_IP.setdefault(client_ip, []).append(now_ts)
+    _FAILED_LOGINS_USER_IP.setdefault(user_key, []).append(now_ts)
+
+
+def _clear_failed_logins(client_ip: str, username: str) -> None:
+    user_key = f"{client_ip}|{(username or '').strip().lower()}"
+    _FAILED_LOGINS_USER_IP.pop(user_key, None)
+
+
+# Gestione sessioni API persistenti su DB (compatibile MySQL e SQLite, multi-worker safe)
+_API_SESSIONS_TABLE_READY = False
+TOKEN_TTL_HOURS = int(CFG.get("pwa_token_ttl_hours", 24) or 24)
+
+
+def _ensure_api_sessions_table() -> None:
+    global _API_SESSIONS_TABLE_READY
+    if _API_SESSIONS_TABLE_READY:
+        return
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS pwa_api_sessions (
+                    token_hash VARCHAR(64) PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    created_at VARCHAR(32) NOT NULL,
+                    expires_at VARCHAR(32) NOT NULL,
+                    client_ip VARCHAR(64)
+                )
+            """))
+        _API_SESSIONS_TABLE_READY = True
+    except Exception as ex:
+        api_logger.error("[AUTH DB] Errore creazione tabella pwa_api_sessions: %s", ex)
+
+
+def _create_persistent_session(user_id: int, client_ip: str) -> str:
+    _ensure_api_sessions_table()
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = _hash_token(raw_token)
+    now_dt = datetime.now()
+    exp_dt = now_dt + timedelta(hours=TOKEN_TTL_HOURS)
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    exp_str = exp_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+    with engine.begin() as conn:
+        # Pulizia sessioni scadute
+        conn.execute(text("DELETE FROM pwa_api_sessions WHERE expires_at <= :now"), {"now": now_str})
+        conn.execute(text("""
+            INSERT INTO pwa_api_sessions (token_hash, user_id, created_at, expires_at, client_ip)
+            VALUES (:th, :uid, :ca, :ea, :ip)
+        """), {"th": token_hash, "uid": user_id, "ca": now_str, "ea": exp_str, "ip": client_ip})
+
+    return raw_token
+
+
+def _revoke_persistent_session(raw_token: str) -> None:
+    if not raw_token:
+        return
+    _ensure_api_sessions_table()
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM pwa_api_sessions WHERE token_hash = :th"), {"th": _hash_token(raw_token)})
+    except Exception as ex:
+        api_logger.warning("[LOGOUT] Errore revoca sessione DB: %s", ex)
+
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     if not hashed_password:
@@ -84,9 +228,6 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return plain_password == hashed_password
     except Exception:
         return False
-
-# Cache in memoria delle sessioni/token per l'autenticazione API
-SESSIONS = {}
 
 # Modelli Pydantic per le richieste ed i dati
 class LoginRequest(BaseModel):
@@ -263,9 +404,9 @@ class AutomezziListResponse(BaseModel):
 
 
 
-# Helper dipendenza per estrarre l'utente autenticato dal Bearer Token
+# Helper dipendenza per estrarre l'utente autenticato dal Bearer Token (verifica rigorosa su DB)
 def get_current_user(request: Request, authorization: Optional[str] = Header(None)) -> dict:
-    client_ip = request.client.host if (request and request.client) else "127.0.0.1"
+    client_ip = _get_client_ip(request)
     if not authorization or not authorization.startswith("Bearer "):
         log_auth_error("Header di autorizzazione Bearer mancante o non valido", "", client_ip)
         api_logger.warning("[AUTH] Richiesta non autorizzata da IP: %s (Header Bearer mancante)", client_ip)
@@ -274,59 +415,64 @@ def get_current_user(request: Request, authorization: Optional[str] = Header(Non
             detail="Header di autorizzazione mancante o non valido",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    token = authorization.split(" ")[1]
-    user = SESSIONS.get(token)
 
-    if not user:
-        # Tenta il recupero dinamico della sessione in caso di worker Gunicorn multipli, riavvio o token legacy
-        try:
-            uid = None
-            parts = token.split("_")
-            if len(parts) >= 2 and parts[0].isdigit():
-                uid = int(parts[0])
+    parts = authorization.split(" ", 1)
+    token = parts[1].strip() if len(parts) == 2 else ""
+    if not token or len(token) < 20:
+        log_auth_error("Formato token Bearer non valido", "", client_ip)
+        api_logger.warning("[AUTH] Token malformato rifiutato da IP: %s", client_ip)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token di sessione non valido o scaduto",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
-            with engine.connect() as conn:
-                u_row = None
-                if uid is not None:
-                    u_row = conn.execute(text("""
-                        SELECT u.user_id, u.username, u.nome, u.cognome, u.email, u.ruolo, u.reparto_id
-                        FROM users u WHERE u.user_id = :uid AND u.attivo = 1
-                    """), {"uid": uid}).mappings().first()
-                
-                if not u_row:
-                    # Fallback per token legacy o demo (pwa_auth_token_active, demo_token_pwa): recupera il primo utente attivo
-                    u_row = conn.execute(text("""
-                        SELECT u.user_id, u.username, u.nome, u.cognome, u.email, u.ruolo, u.reparto_id
-                        FROM users u WHERE u.attivo = 1 ORDER BY u.user_id ASC LIMIT 1
-                    """)).mappings().first()
-                
-                if u_row:
-                    all_roles = set()
-                    if u_row["ruolo"]:
-                        all_roles.add(u_row["ruolo"])
-                    try:
-                        r_rows = conn.execute(text("SELECT ruolo FROM user_roles WHERE user_id = :uid"), {"uid": u_row["user_id"]}).mappings().all()
-                        for rr in r_rows:
-                            if rr.get("ruolo"):
-                                all_roles.add(rr["ruolo"])
-                    except Exception:
-                        pass
-                    if not all_roles:
-                        all_roles.add("normale")
+    _ensure_api_sessions_table()
+    token_hash = _hash_token(token)
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-                    user = {
-                        "user_id": u_row["user_id"],
-                        "username": u_row["username"],
-                        "nome": u_row["nome"] or "",
-                        "cognome": u_row["cognome"] or "",
-                        "email": u_row["email"] or "",
-                        "ruolo": u_row["ruolo"] or "normale",
-                        "reparto_id": u_row["reparto_id"],
-                        "roles": list(all_roles)
-                    }
-                    SESSIONS[token] = user
-        except Exception as ex:
-            api_logger.warning("[AUTH] Errore ripristino sessione per token %s...: %s", token[:8], ex)
+    user = None
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(text("""
+                SELECT u.user_id, u.username, u.nome, u.cognome, u.email, u.ruolo, u.reparto_id
+                FROM pwa_api_sessions s
+                JOIN users u ON s.user_id = u.user_id
+                WHERE s.token_hash = :th
+                  AND s.expires_at > :now
+                  AND u.attivo = 1
+            """), {"th": token_hash, "now": now_str}).mappings().first()
+
+            if row:
+                all_roles = set()
+                if row["ruolo"]:
+                    all_roles.add(row["ruolo"])
+                try:
+                    r_rows = conn.execute(text("SELECT ruolo FROM user_roles WHERE user_id = :uid"), {"uid": row["user_id"]}).mappings().all()
+                    for rr in r_rows:
+                        if rr.get("ruolo"):
+                            all_roles.add(rr["ruolo"])
+                except Exception:
+                    pass
+                if not all_roles:
+                    all_roles.add("normale")
+
+                user = {
+                    "user_id": row["user_id"],
+                    "username": row["username"],
+                    "nome": row["nome"] or "",
+                    "cognome": row["cognome"] or "",
+                    "email": row["email"] or "",
+                    "ruolo": row["ruolo"] or "normale",
+                    "reparto_id": row["reparto_id"],
+                    "roles": list(all_roles)
+                }
+    except Exception as ex:
+        api_logger.error("[AUTH] Errore verifica token su DB da IP %s: %s", client_ip, ex)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Errore interno di verifica autenticazione",
+        )
 
     if not user:
         log_auth_error("Token di sessione Bearer non valido o scaduto", "", client_ip)
@@ -342,27 +488,24 @@ def get_current_user(request: Request, authorization: Optional[str] = Header(Non
 @app.get("/health")
 @app.get("/api/health")
 def health_check():
-    api_logger.info("[HEALTH] Health check eseguito - Status: online | DB: %s (%s)", DB_TYPE, DB_DRIVER)
-    return {
-        "status": "online",
-        "app": "Troubletick PWA API Server",
-        "db_type": DB_TYPE,
-        "db_driver": DB_DRIVER,
-        "config_db_type": CFG.get("db_type", "sqlite")
-    }
+    return {"status": "online"}
 
 
 @app.post("/api/login", response_model=LoginResponse)
 @app.post("/login", response_model=LoginResponse)
 def login(req: LoginRequest, request: Request):
-    client_ip = request.client.host if (request and request.client) else "127.0.0.1"
+    client_ip = _get_client_ip(request)
+    _check_login_rate_limit(client_ip, req.username)
+
     user_info = authenticate_user(req.username, req.password, client_ip)
 
     if not user_info:
+        _record_failed_login(client_ip, req.username)
         api_logger.warning("[LOGIN FAILED] Tentativo di login non valido per username '%s' da IP: %s", req.username, client_ip)
         raise HTTPException(status_code=401, detail="Credenziali non valide o utente non attivo.")
 
-    token = f"{user_info['user_id']}_{secrets.token_hex(20)}"
+    _clear_failed_logins(client_ip, req.username)
+    token = _create_persistent_session(user_info["user_id"], client_ip)
     user_res = UserResponse(
         user_id=user_info["user_id"],
         username=user_info["username"],
@@ -374,7 +517,6 @@ def login(req: LoginRequest, request: Request):
         roles=user_info.get("roles") or ["normale"]
     )
 
-    SESSIONS[token] = user_res.dict()
     api_logger.info("[LOGIN SUCCESS] Login riuscito per '%s' (ID: %s, Ruolo: %s) da IP: %s", user_res.username, user_res.user_id, user_res.ruolo, client_ip)
     return LoginResponse(token=token, user=user_res)
 
@@ -1818,9 +1960,11 @@ def edit_prenotazione_api(viaggio_id: int, req: PrenotazioneModificaRequest, use
 def logout(authorization: Optional[str] = Header(None)):
     token = None
     if authorization and authorization.startswith("Bearer "):
-        token = authorization.split(" ")[1]
-        SESSIONS.pop(token, None)
-    api_logger.info("[LOGOUT] Sessione terminata per token %s...", token[:8] if token else "anonimo")
+        parts = authorization.split(" ", 1)
+        token = parts[1].strip() if len(parts) == 2 else None
+        if token:
+            _revoke_persistent_session(token)
+    api_logger.info("[LOGOUT] Sessione revocata per token %s...", token[:8] if token else "anonimo")
     return {"message": "Logout completato con successo."}
 
 
