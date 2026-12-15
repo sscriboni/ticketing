@@ -1825,6 +1825,12 @@ function renderGlobalFleetError(msg) {
 
 // Inizializzazione Event Listener al caricamento DOM
 document.addEventListener('DOMContentLoaded', () => {
+  // Popola il numero di versione centralizzato (version.js) sotto tutti i titoli PWA
+  const appVer = window.APP_VERSION || '1.0.0';
+  document.querySelectorAll('.pwa-app-version').forEach(el => {
+    el.textContent = `v${appVer}`;
+  });
+
   const loginForm = document.getElementById('login-form');
   const loginErrorAlert = document.getElementById('login-error-alert');
   const loginErrorText = document.getElementById('login-error-text');
@@ -2133,6 +2139,537 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // Event listener per Lettore Targhe (OCR Fotocamera)
+  const plateModalEl = document.getElementById('modal-scanner-targa');
+  if (plateModalEl) {
+    plateModalEl.addEventListener('hidden.bs.modal', () => {
+      stopPlateScannerCamera();
+    });
+  }
+  const plateFileInput = document.getElementById('plate-scanner-file-input');
+  if (plateFileInput) {
+    plateFileInput.addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) {
+        handlePlateNativeFile(f);
+        e.target.value = '';
+      }
+    });
+  }
+  const plateResultInput = document.getElementById('plate-scanner-result-input');
+  if (plateResultInput) {
+    plateResultInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        searchPlateInDb();
+      }
+    });
+  }
+
   // Esegui controllo autenticazione iniziale
   checkAuth();
 });
+
+// ============================================================================
+// LETTORE TARGHE CON FOTOCAMERA (Tesseract.js + Canvas Multi-Angolo + Fuzzy DB)
+// ============================================================================
+let plateScannerStream = null;
+let plateScannerTorchOn = false;
+let plateOcrWorker = null;
+let plateTesseractLoadPromise = null;
+let lastScannedVehiclesMap = {};
+
+function setPlateScannerStatus(htmlMsg, progressPct = null) {
+  const statusEl = document.getElementById('plate-scanner-status');
+  const progWrap = document.getElementById('plate-scanner-progress-wrap');
+  const progBar = document.getElementById('plate-scanner-progress-bar');
+  if (statusEl) statusEl.innerHTML = htmlMsg;
+  if (progWrap && progBar) {
+    if (progressPct === null) {
+      progWrap.classList.add('d-none');
+    } else {
+      progWrap.classList.remove('d-none');
+      progBar.style.width = `${Math.max(5, Math.min(100, Math.round(progressPct)))}%`;
+    }
+  }
+}
+
+function ensureTesseractLoaded() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (plateTesseractLoadPromise) return plateTesseractLoadPromise;
+
+  plateTesseractLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    script.async = true;
+    script.onload = () => {
+      if (window.Tesseract) resolve(window.Tesseract);
+      else reject(new Error('Tesseract.js non disponibile dopo il caricamento.'));
+    };
+    script.onerror = () => reject(new Error('Impossibile scaricare il motore OCR Tesseract.js.'));
+    document.head.appendChild(script);
+  });
+  return plateTesseractLoadPromise;
+}
+
+async function getPlateOcrWorker() {
+  if (plateOcrWorker) return plateOcrWorker;
+  const Tesseract = await ensureTesseractLoaded();
+  const worker = await Tesseract.createWorker('eng', 1, {
+    logger: (m) => {
+      if (m && m.status === 'recognizing text' && typeof m.progress === 'number') {
+        setPlateScannerStatus(
+          `<i class="bi bi-cpu text-warning me-1"></i> Decodifica OCR in corso (${Math.round(m.progress * 100)}%)...`,
+          25 + m.progress * 65
+        );
+      }
+    }
+  });
+  await worker.setParameters({
+    tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+    tessedit_pageseg_mode: '7'
+  });
+  plateOcrWorker = worker;
+  return plateOcrWorker;
+}
+
+async function openPlateScannerModal() {
+  const modalEl = document.getElementById('modal-scanner-targa');
+  if (!modalEl) return;
+
+  const resultInput = document.getElementById('plate-scanner-result-input');
+  const matchesEl = document.getElementById('plate-scanner-matches');
+  if (resultInput) resultInput.value = '';
+  if (matchesEl) matchesEl.innerHTML = '';
+  setPlateScannerStatus(
+    '<i class="bi bi-info-circle text-info me-1"></i> Allinea la targa nel riquadro giallo (supporta anche leggere inclinazioni) e premi <strong>Scatta e Decodifica</strong>.',
+    null
+  );
+
+  if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+  }
+  await startPlateScannerCamera();
+}
+
+async function startPlateScannerCamera() {
+  stopPlateScannerCamera();
+
+  const videoEl = document.getElementById('plate-scanner-video');
+  const fallbackEl = document.getElementById('plate-scanner-camera-fallback');
+  const fallbackMsg = document.getElementById('plate-scanner-camera-error-msg');
+  const reticleEl = document.getElementById('plate-scanner-reticle');
+  const torchBtn = document.getElementById('btn-plate-torch');
+  const captureBtn = document.getElementById('btn-plate-capture');
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (fallbackEl) fallbackEl.classList.remove('d-none');
+    if (reticleEl) reticleEl.classList.add('d-none');
+    if (captureBtn) captureBtn.disabled = true;
+    if (fallbackMsg) fallbackMsg.textContent = 'Accesso fotocamera live non supportato su questo browser. Usa "Foto Nativa".';
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
+      },
+      audio: false
+    });
+    plateScannerStream = stream;
+    if (videoEl) {
+      videoEl.srcObject = stream;
+      await videoEl.play().catch(() => {});
+    }
+    if (fallbackEl) fallbackEl.classList.add('d-none');
+    if (reticleEl) reticleEl.classList.remove('d-none');
+    if (captureBtn) captureBtn.disabled = false;
+
+    // Verifica supporto torcia
+    const track = stream.getVideoTracks()[0];
+    if (track && typeof track.getCapabilities === 'function' && torchBtn) {
+      const caps = track.getCapabilities();
+      if (caps && caps.torch) {
+        torchBtn.classList.remove('d-none');
+      } else {
+        torchBtn.classList.add('d-none');
+      }
+    }
+  } catch (err) {
+    console.warn('Fotocamera live non disponibile:', err);
+    if (fallbackEl) fallbackEl.classList.remove('d-none');
+    if (reticleEl) reticleEl.classList.add('d-none');
+    if (captureBtn) captureBtn.disabled = true;
+    if (fallbackMsg) {
+      fallbackMsg.textContent = 'Permesso fotocamera negato o non disponibile. Puoi comunque usare "Foto Nativa" qui sotto.';
+    }
+  }
+}
+
+function stopPlateScannerCamera() {
+  if (plateScannerStream) {
+    plateScannerStream.getTracks().forEach(t => {
+      try { t.stop(); } catch (e) {}
+    });
+    plateScannerStream = null;
+  }
+  plateScannerTorchOn = false;
+  const videoEl = document.getElementById('plate-scanner-video');
+  if (videoEl) videoEl.srcObject = null;
+  const torchBtn = document.getElementById('btn-plate-torch');
+  if (torchBtn) {
+    torchBtn.classList.add('d-none');
+    torchBtn.classList.remove('btn-warning', 'text-dark');
+    torchBtn.classList.add('btn-outline-light');
+  }
+}
+
+async function togglePlateScannerTorch() {
+  if (!plateScannerStream) return;
+  const track = plateScannerStream.getVideoTracks()[0];
+  const torchBtn = document.getElementById('btn-plate-torch');
+  if (!track) return;
+  try {
+    plateScannerTorchOn = !plateScannerTorchOn;
+    await track.applyConstraints({ advanced: [{ torch: plateScannerTorchOn }] });
+    if (torchBtn) {
+      torchBtn.classList.toggle('btn-warning', plateScannerTorchOn);
+      torchBtn.classList.toggle('text-dark', plateScannerTorchOn);
+      torchBtn.classList.toggle('btn-outline-light', !plateScannerTorchOn);
+    }
+  } catch (err) {
+    console.warn('Errore attivazione torcia:', err);
+  }
+}
+
+function preprocessPlateCanvas(srcCanvas, angleDeg = 0, useBinarize = true) {
+  const out = document.createElement('canvas');
+  const scale = srcCanvas.width < 600 ? 2.0 : 1.0;
+  const w = Math.round(srcCanvas.width * scale);
+  const h = Math.round(srcCanvas.height * scale);
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d', { willReadFrequently: true });
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.save();
+  ctx.translate(w / 2, h / 2);
+  if (angleDeg !== 0) {
+    ctx.rotate((angleDeg * Math.PI) / 180);
+  }
+  ctx.drawImage(srcCanvas, -w / 2, -h / 2, w, h);
+  ctx.restore();
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+  const gray = new Uint8Array(w * h);
+  const hist = new Uint32Array(256);
+
+  for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+    const g = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+    gray[p] = g;
+    hist[g]++;
+  }
+
+  if (useBinarize) {
+    // Soglia adattiva Otsu
+    const total = w * h;
+    let sum = 0;
+    for (let i = 0; i < 256; i++) sum += i * hist[i];
+    let sumB = 0, wB = 0, maxVar = 0, threshold = 128;
+    for (let i = 0; i < 256; i++) {
+      wB += hist[i];
+      if (wB === 0) continue;
+      const wF = total - wB;
+      if (wF === 0) break;
+      sumB += i * hist[i];
+      const mB = sumB / wB;
+      const mF = (sum - sumB) / wF;
+      const between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > maxVar) {
+        maxVar = between;
+        threshold = i;
+      }
+    }
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+      const v = gray[p] >= threshold ? 255 : 0;
+      data[i] = data[i + 1] = data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+  } else {
+    // Contrasto elevato in scala di grigi
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+      const c = Math.max(0, Math.min(255, Math.round((gray[p] - 128) * 1.55 + 128)));
+      data[i] = data[i + 1] = data[i + 2] = c;
+      data[i + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  return out;
+}
+
+function normalizeItalianPlateClient(raw) {
+  const clean = (raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (clean.length !== 7) return clean;
+  const toLetter = { '0': 'O', '1': 'I', '2': 'Z', '5': 'S', '6': 'G', '8': 'B' };
+  const toDigit = { 'O': '0', 'Q': '0', 'D': '0', 'I': '1', 'L': '1', 'Z': '2', 'S': '5', 'G': '6', 'B': '8' };
+  const chars = clean.split('');
+  [0, 1, 5, 6].forEach(i => { if (toLetter[chars[i]]) chars[i] = toLetter[chars[i]]; });
+  [2, 3, 4].forEach(i => { if (toDigit[chars[i]]) chars[i] = toDigit[chars[i]]; });
+  return chars.join('');
+}
+
+function extractBestPlateCandidate(rawText) {
+  const cleanAll = (rawText || '').toUpperCase().replace(/[^A-Z0-9\s]/g, ' ');
+  const compact = cleanAll.replace(/\s+/g, '');
+
+  // 1. Cerca match diretto targa italiana LLDDDLL
+  const exactIt = compact.match(/[A-Z]{2}\d{3}[A-Z]{2}/);
+  if (exactIt) return { plate: exactIt[0], strong: true };
+
+  // 2. Cerca finestra scorrevole di 7 caratteri che normalizzata diventa LLDDDLL
+  if (compact.length >= 7) {
+    for (let i = 0; i <= compact.length - 7; i++) {
+      const sub = compact.slice(i, i + 7);
+      const norm = normalizeItalianPlateClient(sub);
+      if (/^[A-Z]{2}\d{3}[A-Z]{2}$/.test(norm)) {
+        return { plate: norm, strong: true };
+      }
+    }
+  }
+
+  // 3. Fallback: token alfanumerico più lungo (tra 4 e 8 caratteri)
+  const tokens = cleanAll.split(/\s+/).filter(t => t.length >= 4 && t.length <= 9);
+  if (tokens.length > 0) {
+    tokens.sort((a, b) => Math.abs(7 - a.length) - Math.abs(7 - b.length));
+    return { plate: normalizeItalianPlateClient(tokens[0]), strong: false };
+  }
+
+  return { plate: compact.slice(0, 8), strong: false };
+}
+
+async function decodePlateFromSourceCanvas(srcCanvas) {
+  const captureBtn = document.getElementById('btn-plate-capture');
+  const nativeBtn = document.getElementById('btn-plate-native-photo');
+  const resultInput = document.getElementById('plate-scanner-result-input');
+
+  if (captureBtn) captureBtn.disabled = true;
+  if (nativeBtn) nativeBtn.disabled = true;
+
+  try {
+    setPlateScannerStatus('<i class="bi bi-hourglass-split text-warning me-1"></i> Caricamento motore OCR...', 15);
+    const worker = await getPlateOcrWorker();
+
+    // Passate multi-angolo e multi-contrasto per gestire targhe inclinate o con riflessi
+    const passes = [
+      { angle: 0, binarize: true, label: '0° (contrasto alto)' },
+      { angle: 0, binarize: false, label: '0° (scala grigi)' },
+      { angle: -10, binarize: true, label: '-10°' },
+      { angle: 10, binarize: true, label: '+10°' }
+    ];
+
+    let bestCandidate = { plate: '', strong: false };
+
+    for (let idx = 0; idx < passes.length; idx++) {
+      const p = passes[idx];
+      setPlateScannerStatus(
+        `<i class="bi bi-upc-scan text-warning me-1"></i> Analisi targa (${p.label})...`,
+        20 + idx * 20
+      );
+      const procCanvas = preprocessPlateCanvas(srcCanvas, p.angle, p.binarize);
+      const { data } = await worker.recognize(procCanvas);
+      const cand = extractBestPlateCandidate(data && data.text ? data.text : '');
+      if (cand.strong) {
+        bestCandidate = cand;
+        break;
+      }
+      if (cand.plate && cand.plate.length > bestCandidate.plate.length) {
+        bestCandidate = cand;
+      }
+    }
+
+    if (bestCandidate.plate) {
+      if (resultInput) resultInput.value = bestCandidate.plate;
+      setPlateScannerStatus(
+        `<i class="bi bi-check-circle-fill text-success me-1"></i> Targa decodificata: <strong>${bestCandidate.plate}</strong>. Ricerca nel database automezzi...`,
+        95
+      );
+      await searchPlateInDb(bestCandidate.plate);
+    } else {
+      setPlateScannerStatus(
+        '<i class="bi bi-exclamation-triangle-fill text-warning me-1"></i> Nessuna targa leggibile rilevata. Avvicinati leggermente, riprova oppure digitala nel campo sotto.',
+        null
+      );
+    }
+  } catch (err) {
+    console.error('Errore decodifica OCR targa:', err);
+    setPlateScannerStatus(
+      `<i class="bi bi-x-circle-fill text-danger me-1"></i> Errore OCR: ${err.message || 'riprova o inserisci la targa manualmente.'}`,
+      null
+    );
+  } finally {
+    if (captureBtn && plateScannerStream) captureBtn.disabled = false;
+    if (nativeBtn) nativeBtn.disabled = false;
+  }
+}
+
+async function captureAndDecodePlate() {
+  const videoEl = document.getElementById('plate-scanner-video');
+  const canvasEl = document.getElementById('plate-scanner-canvas');
+  if (!videoEl || !canvasEl || !videoEl.videoWidth || !videoEl.videoHeight) {
+    setPlateScannerStatus('<i class="bi bi-exclamation-triangle-fill text-warning me-1"></i> Fotocamera non ancora pronta. Attendi un istante o usa "Foto Nativa".', null);
+    return;
+  }
+
+  // Ritaglia l'area centrale del mirino (78% larghezza x 34% altezza)
+  const vw = videoEl.videoWidth;
+  const vh = videoEl.videoHeight;
+  const cropW = Math.round(vw * 0.78);
+  const cropH = Math.round(vh * 0.34);
+  const cropX = Math.round((vw - cropW) / 2);
+  const cropY = Math.round((vh - cropH) / 2);
+
+  canvasEl.width = cropW;
+  canvasEl.height = cropH;
+  const ctx = canvasEl.getContext('2d');
+  ctx.drawImage(videoEl, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+
+  await decodePlateFromSourceCanvas(canvasEl);
+}
+
+function handlePlateNativeFile(file) {
+  const canvasEl = document.getElementById('plate-scanner-canvas');
+  if (!canvasEl) return;
+
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    const img = new Image();
+    img.onload = async () => {
+      const maxW = 1200;
+      const scale = img.width > maxW ? (maxW / img.width) : 1;
+      canvasEl.width = Math.round(img.width * scale);
+      canvasEl.height = Math.round(img.height * scale);
+      const ctx = canvasEl.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvasEl.width, canvasEl.height);
+      await decodePlateFromSourceCanvas(canvasEl);
+    };
+    img.src = ev.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function searchPlateInDb(overrideQuery = null) {
+  const resultInput = document.getElementById('plate-scanner-result-input');
+  const matchesEl = document.getElementById('plate-scanner-matches');
+  const qRaw = (overrideQuery !== null ? overrideQuery : (resultInput ? resultInput.value : '')).trim().toUpperCase();
+
+  if (!qRaw || qRaw.length < 3) {
+    if (matchesEl) {
+      matchesEl.innerHTML = '<div class="alert alert-warning small mb-0">Inserisci almeno 3 caratteri della targa per cercare nel database.</div>';
+    }
+    setPlateScannerStatus('<i class="bi bi-info-circle text-info me-1"></i> Inserisci o scansiona una targa valida.', null);
+    return;
+  }
+
+  if (resultInput) resultInput.value = qRaw;
+  const token = localStorage.getItem('pwa_auth_token');
+  if (matchesEl) {
+    matchesEl.innerHTML = '<div class="text-center py-3 text-slate-300 small"><span class="spinner-border spinner-border-sm text-warning me-2"></span>Ricerca nel DB automezzi...</div>';
+  }
+
+  try {
+    const res = await apiFetch(`/automezzi/cerca-targa?q=${encodeURIComponent(qRaw)}`, {
+      headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
+    });
+    if (!res || !res.ok) {
+      throw new Error('Errore durante la ricerca sul server.');
+    }
+    const data = await res.json();
+    const risultati = data.risultati || [];
+    lastScannedVehiclesMap = {};
+
+    setPlateScannerStatus(
+      risultati.length > 0
+        ? `<i class="bi bi-check-circle-fill text-success me-1"></i> Trovati <strong>${risultati.length}</strong> automezzi corrispondenti nel DB.`
+        : `<i class="bi bi-search text-warning me-1"></i> Nessun veicolo trovato per <strong>${qRaw}</strong>. Puoi correggere la targa sopra e riprovare.`,
+      null
+    );
+
+    if (matchesEl) {
+      if (risultati.length === 0) {
+        matchesEl.innerHTML = `
+          <div class="alert alert-secondary bg-slate-800 text-slate-300 border-slate-700 small mb-0">
+            <i class="bi bi-exclamation-circle text-warning me-1"></i>
+            Nessun automezzo trovato nel database per <strong>${qRaw}</strong>. Verifica la targa o scatta una nuova foto più vicina.
+          </div>
+        `;
+      } else {
+        matchesEl.innerHTML = risultati.map(item => {
+          const v = item.veicolo;
+          lastScannedVehiclesMap[v.automezzo_id] = v;
+          const badgeHtml = item.match_type === 'esatto'
+            ? '<span class="badge bg-success">Corrispondenza esatta</span>'
+            : (item.match_type === 'parziale'
+              ? '<span class="badge bg-info text-dark">Corrispondenza parziale</span>'
+              : '<span class="badge bg-warning text-dark">Targa simile</span>');
+          const statoColor = v.stato === 'Disponibile' ? 'text-success' : (v.stato === 'In Manutenzione' ? 'text-danger' : 'text-warning');
+          return `
+            <div class="p-3 rounded-3 bg-slate-800 border border-slate-700 mb-2 d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-2">
+              <div>
+                <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+                  <span class="badge bg-slate-900 border border-warning text-warning font-monospace fs-6">${v.targa}</span>
+                  <strong class="text-white">${v.marca_nome || ''} ${v.modello || ''}</strong>
+                  ${badgeHtml}
+                </div>
+                <div class="small text-slate-300">
+                  <span class="${statoColor} fw-semibold">${v.stato || 'N/D'}</span>
+                  &bull; Sede: <strong>${v.sede_attuale_nome || v.sede_assegnata_nome || 'N/D'}</strong>
+                  &bull; ${(v.km_attuali || 0).toLocaleString('it-IT')} km
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm btn-primary fw-bold text-nowrap" onclick="openScannedVehicleDetail(${v.automezzo_id})">
+                <i class="bi bi-card-list me-1"></i> Apri Scheda
+              </button>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+  } catch (err) {
+    console.error('Errore ricerca targa DB:', err);
+    setPlateScannerStatus('<i class="bi bi-x-circle-fill text-danger me-1"></i> Errore di connessione durante la ricerca targa.', null);
+    if (matchesEl) {
+      matchesEl.innerHTML = '<div class="alert alert-danger small mb-0">Impossibile contattare il server per cercare la targa.</div>';
+    }
+  }
+}
+
+function openScannedVehicleDetail(automezzoId) {
+  const v = lastScannedVehiclesMap[automezzoId];
+  if (!v) return;
+
+  // Aggiorna anche la barra di ricerca flotta se presente
+  const searchInput = document.getElementById('global-fleet-search-input');
+  if (searchInput) {
+    searchInput.value = v.targa || '';
+  }
+
+  const scannerModalEl = document.getElementById('modal-scanner-targa');
+  if (scannerModalEl && typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+    const inst = bootstrap.Modal.getInstance(scannerModalEl);
+    if (inst) inst.hide();
+  }
+  stopPlateScannerCamera();
+
+  // Apri la scheda dettagliata del veicolo
+  setTimeout(() => {
+    if (typeof openVehicleDetailModal === 'function') {
+      openVehicleDetailModal(v);
+    }
+  }, 200);
+}

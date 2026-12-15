@@ -740,6 +740,112 @@ def get_automezzi(
     )
 
 
+def _normalize_plate_text(raw: str) -> str:
+    """Pulisce una targa lasciando solo lettere maiuscole e cifre."""
+    if not raw:
+        return ""
+    return "".join(ch for ch in str(raw).upper() if ch.isalnum())
+
+
+def _normalize_italian_plate(raw: str) -> str:
+    """
+    Applica la disambiguazione posizionale per targhe italiane standard (LLDDDLL):
+    posizioni 0,1,5,6 = lettere; posizioni 2,3,4 = cifre.
+    """
+    clean = _normalize_plate_text(raw)
+    if len(clean) != 7:
+        return clean
+    to_letter = {"0": "O", "1": "I", "2": "Z", "5": "S", "6": "G", "8": "B"}
+    to_digit = {"O": "0", "Q": "0", "D": "0", "I": "1", "L": "1", "Z": "2", "S": "5", "G": "6", "B": "8"}
+    chars = list(clean)
+    for idx in (0, 1, 5, 6):
+        chars[idx] = to_letter.get(chars[idx], chars[idx])
+    for idx in (2, 3, 4):
+        chars[idx] = to_digit.get(chars[idx], chars[idx])
+    return "".join(chars)
+
+
+def _levenshtein_distance(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, start=1):
+        curr = [i]
+        for j, cb in enumerate(b, start=1):
+            cost = 0 if ca == cb else 1
+            curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+
+@app.get("/api/automezzi/cerca-targa")
+@app.get("/automezzi/cerca-targa")
+def cerca_automezzo_per_targa(q: str = "", user: dict = Depends(get_current_user)):
+    """
+    Ricerca un automezzo nel DB a partire da una targa letta via fotocamera/OCR,
+    applicando normalizzazione formato targa italiana e fuzzy matching (Levenshtein <= 2).
+    """
+    q_clean = _normalize_plate_text(q)
+    if len(q_clean) < 3:
+        return {"query": q_clean, "normalized": q_clean, "totale": 0, "risultati": []}
+
+    q_it = _normalize_italian_plate(q_clean)
+    fleet_resp = get_automezzi(stato=None, search=None, user=user)
+
+    matches = []
+    for v in fleet_resp.automezzi:
+        t_clean = _normalize_plate_text(v.targa)
+        if not t_clean:
+            continue
+
+        if t_clean == q_clean or t_clean == q_it:
+            matches.append({"match_type": "esatto", "distance": 0, "score": 100, "veicolo": v})
+            continue
+
+        if len(q_clean) >= 4 and (q_clean in t_clean or q_it in t_clean):
+            matches.append({"match_type": "parziale", "distance": 0, "score": 90, "veicolo": v})
+            continue
+
+        if len(q_clean) >= 5 and len(t_clean) >= 5:
+            d_raw = _levenshtein_distance(t_clean, q_clean)
+            d_it = _levenshtein_distance(t_clean, q_it)
+            dist = min(d_raw, d_it)
+            if dist <= 2:
+                matches.append({
+                    "match_type": "simile",
+                    "distance": dist,
+                    "score": max(50, 85 - dist * 15),
+                    "veicolo": v
+                })
+
+    matches.sort(key=lambda x: (-x["score"], x["distance"], x["veicolo"].targa))
+    top = matches[:5]
+
+    api_logger.info(
+        "[PLATE-SCAN] Utente '%s' (ID: %s) ricerca targa '%s' (norm='%s') -> %d corrispondenze",
+        user.get("username"), user.get("user_id"), q_clean, q_it, len(top)
+    )
+
+    return {
+        "query": q_clean,
+        "normalized": q_it,
+        "totale": len(top),
+        "risultati": [
+            {
+                "match_type": m["match_type"],
+                "distance": m["distance"],
+                "score": m["score"],
+                "veicolo": m["veicolo"].model_dump() if hasattr(m["veicolo"], "model_dump") else m["veicolo"].dict()
+            }
+            for m in top
+        ]
+    }
+
+
 @app.get("/api/automezzi/{automezzo_id}", response_model=AutomezzoResponse)
 @app.get("/automezzi/{automezzo_id}", response_model=AutomezzoResponse)
 def get_automezzo_detail(automezzo_id: int, user: dict = Depends(get_current_user)):

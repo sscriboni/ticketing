@@ -51,7 +51,12 @@
     <ion-page id="page-login" class="page-view active">
       <ion-header class="ion-no-border">
         <ion-toolbar color="dark">
-          <ion-title class="fw-bold"><i class="bi bi-phone-vibrate text-primary me-2"></i> Troubletick</ion-title>
+          <ion-title class="fw-bold">
+            <div style="line-height: 1.15;">
+              <div><i class="bi bi-phone-vibrate text-primary me-2"></i> Troubletick</div>
+              <div class="pwa-app-version fw-normal" style="font-size: 0.68rem; color: #94a3b8;">v--</div>
+            </div>
+          </ion-title>
           <ion-buttons slot="end">
             <ion-button color="warning" class="btn-install-pwa-trigger" title="Aggiungi icona sul desktop dello smartphone">
               <i class="bi bi-phone-fill text-warning me-1"></i>
@@ -131,7 +136,12 @@
     <ion-page id="page-select-role" class="page-view">
       <ion-header class="ion-no-border">
         <ion-toolbar color="dark">
-          <ion-title class="fw-bold"><i class="bi bi-person-badge text-primary me-2"></i> Selezione Ruolo</ion-title>
+          <ion-title class="fw-bold">
+            <div style="line-height: 1.15;">
+              <div><i class="bi bi-person-badge text-primary me-2"></i> Selezione Ruolo</div>
+              <div class="pwa-app-version fw-normal" style="font-size: 0.68rem; color: #94a3b8;">v--</div>
+            </div>
+          </ion-title>
         </ion-toolbar>
       </ion-header>
 
@@ -165,7 +175,12 @@
     <ion-page id="page-home" class="page-view">
       <ion-header class="ion-no-border">
         <ion-toolbar color="dark">
-          <ion-title class="fw-bold">Troubletick</ion-title>
+          <ion-title class="fw-bold">
+            <div style="line-height: 1.15;">
+              <div>Troubletick</div>
+              <div class="pwa-app-version fw-normal" style="font-size: 0.68rem; color: #94a3b8;">v--</div>
+            </div>
+          </ion-title>
           <ion-buttons slot="end">
             <ion-button color="warning" class="btn-install-pwa-trigger" title="Aggiungi icona sul desktop dello smartphone">
               <i class="bi bi-phone-fill text-warning me-1"></i>
@@ -366,6 +381,21 @@
             Carpooling</h6>
           <div class="row g-3 mb-4">
             <div class="col-12 col-md-4">
+              <ion-card class="dashboard-card h-100 m-0 p-3 border-start border-4 border-info">
+                <ion-card-header class="p-0 mb-2">
+                  <ion-icon name="camera-outline" color="secondary" style="font-size: 2rem;"></ion-icon>
+                  <ion-card-title class="text-white fs-6 fw-bold mt-1">Lettore Targhe</ion-card-title>
+                </ion-card-header>
+                <ion-card-content class="p-0">
+                  <p class="text-slate-300 small mb-3">Inquadra una targa con la fotocamera per cercare subito il veicolo nel parco auto.</p>
+                  <ion-button expand="block" fill="solid" color="secondary" size="small"
+                    onclick="openPlateScannerModal()">
+                    <i class="bi bi-camera-fill me-1"></i> Scansiona Targa
+                  </ion-button>
+                </ion-card-content>
+              </ion-card>
+            </div>
+            <div class="col-12 col-md-4">
               <ion-card class="dashboard-card h-100 m-0 p-3">
                 <ion-card-header class="p-0 mb-2">
                   <ion-icon name="list-outline" color="warning" style="font-size: 2rem;"></ion-icon>
@@ -500,6 +530,11 @@
                 <input type="text" id="global-fleet-search-input"
                   class="form-control bg-slate-900 border-slate-700 text-white"
                   placeholder="Cerca per targa, modello, marca, reparto...">
+                <button type="button" class="btn btn-warning fw-bold d-flex align-items-center gap-1"
+                  title="Leggi targa con fotocamera" onclick="openPlateScannerModal()">
+                  <i class="bi bi-camera-fill"></i>
+                  <span class="d-none d-sm-inline">Targa</span>
+                </button>
               </div>
             </div>
             <div class="col-12 col-md-5">
@@ -803,7 +838,12 @@
               <ion-icon slot="icon-only" name="arrow-back-outline"></ion-icon>
             </ion-button>
           </ion-buttons>
-          <ion-title class="fw-bold"><i class="bi bi-car-front-fill text-primary me-2"></i> Prenota Autoveicolo</ion-title>
+          <ion-title class="fw-bold">
+            <div style="line-height: 1.15;">
+              <div><i class="bi bi-car-front-fill text-primary me-2"></i> Prenota Autoveicolo</div>
+              <div class="pwa-app-version fw-normal" style="font-size: 0.68rem; color: #94a3b8;">v--</div>
+            </div>
+          </ion-title>
         </ion-toolbar>
       </ion-header>
 
@@ -1364,6 +1404,87 @@
           <div class="modal-footer border-slate-800 p-3">
             <button type="button" class="btn btn-secondary w-100 py-2 fw-semibold rounded-3" data-bs-dismiss="modal">
               <i class="bi bi-x-lg me-1"></i> Chiudi Finestra
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= MODAL: LETTORE TARGHE CON FOTOCAMERA (OCR) ================= -->
+    <div class="modal fade" id="modal-scanner-targa" tabindex="-1" aria-labelledby="modalScannerTargaLabel" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content bg-slate-900 text-white border border-slate-700 rounded-4 shadow-lg">
+          <div class="modal-header border-slate-800 bg-slate-800 rounded-top-4">
+            <h5 class="modal-title fw-bold text-warning d-flex align-items-center gap-2" id="modalScannerTargaLabel">
+              <i class="bi bi-camera-fill"></i> Lettore Targhe Automezzi
+            </h5>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Chiudi"></button>
+          </div>
+
+          <div class="modal-body p-3 p-md-4">
+            <!-- Viewport Fotocamera Live con Mirino -->
+            <div id="plate-scanner-camera-wrap" class="position-relative rounded-3 overflow-hidden bg-black border border-slate-700 mb-3" style="min-height: 230px; max-height: 360px;">
+              <video id="plate-scanner-video" autoplay playsinline muted class="w-100 h-100 object-fit-cover" style="max-height: 360px; display: block;"></video>
+              <!-- Mirino rettangolare guidato per la targa -->
+              <div id="plate-scanner-reticle" class="position-absolute top-50 start-50 translate-middle border border-3 border-warning rounded-3 shadow"
+                   style="width: 78%; height: 34%; pointer-events: none; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.48);">
+                <div class="position-absolute top-0 start-50 translate-middle-x bg-warning text-dark fw-bold px-2 py-0 rounded-bottom"
+                     style="font-size: 0.68rem; white-space: nowrap;">
+                  Inquadra la targa qui dentro
+                </div>
+              </div>
+              <div id="plate-scanner-camera-fallback" class="d-none position-absolute top-0 start-0 w-100 h-100 d-flex flex-column align-items-center justify-content-center p-3 text-center bg-slate-900">
+                <i class="bi bi-camera-video-off text-warning fs-1 mb-2"></i>
+                <div class="small text-slate-300 mb-2" id="plate-scanner-camera-error-msg">Fotocamera live non disponibile. Usa il pulsante "Foto Nativa" qui sotto.</div>
+              </div>
+            </div>
+
+            <canvas id="plate-scanner-canvas" class="d-none"></canvas>
+            <input type="file" id="plate-scanner-file-input" accept="image/*" capture="environment" class="d-none">
+
+            <!-- Pulsanti Controllo Scansione -->
+            <div class="d-flex flex-wrap gap-2 mb-3">
+              <button type="button" id="btn-plate-capture" class="btn btn-warning fw-bold flex-grow-1 py-2" onclick="captureAndDecodePlate()">
+                <i class="bi bi-upc-scan me-1"></i> Scatta e Decodifica Targa
+              </button>
+              <button type="button" id="btn-plate-native-photo" class="btn btn-outline-info fw-semibold py-2" onclick="document.getElementById('plate-scanner-file-input').click()">
+                <i class="bi bi-image me-1"></i> Foto Nativa
+              </button>
+              <button type="button" id="btn-plate-torch" class="btn btn-outline-light py-2 d-none" onclick="togglePlateScannerTorch()" title="Attiva/Disattiva Torcia">
+                <i class="bi bi-lightning-charge-fill"></i>
+              </button>
+            </div>
+
+            <!-- Stato Elaborazione OCR -->
+            <div id="plate-scanner-status" class="small text-slate-300 mb-2">
+              <i class="bi bi-info-circle text-info me-1"></i> Allinea la targa nel riquadro giallo (supporta anche leggere inclinazioni) e premi <strong>Scatta e Decodifica</strong>.
+            </div>
+            <div id="plate-scanner-progress-wrap" class="progress mb-3 d-none" style="height: 8px; background-color: #1e293b;">
+              <div id="plate-scanner-progress-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-warning" role="progressbar" style="width: 15%"></div>
+            </div>
+
+            <!-- Targa Decodificata (modificabile) + Ricerca DB -->
+            <div class="p-3 rounded-3 bg-slate-800 border border-slate-700 mb-3">
+              <label for="plate-scanner-result-input" class="form-label small fw-bold text-slate-300 mb-1">
+                <i class="bi bi-car-front-fill text-warning me-1"></i> Targa rilevata (modificabile):
+              </label>
+              <div class="input-group">
+                <input type="text" id="plate-scanner-result-input"
+                  class="form-control bg-slate-900 border-slate-600 text-warning fw-bold font-monospace text-uppercase fs-5"
+                  placeholder="ES. AA123BB" maxlength="12" autocomplete="off">
+                <button type="button" id="btn-plate-manual-search" class="btn btn-primary fw-bold px-3" onclick="searchPlateInDb()">
+                  <i class="bi bi-search me-1"></i> Cerca nel DB
+                </button>
+              </div>
+            </div>
+
+            <!-- Risultati dal DB Automezzi -->
+            <div id="plate-scanner-matches"></div>
+          </div>
+
+          <div class="modal-footer border-slate-800 p-3">
+            <button type="button" class="btn btn-secondary w-100 py-2 fw-semibold rounded-3" data-bs-dismiss="modal">
+              <i class="bi bi-x-lg me-1"></i> Chiudi Scanner
             </button>
           </div>
         </div>
