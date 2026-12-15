@@ -2593,11 +2593,59 @@ async function decodePlateFromSourceCanvas(srcCanvas) {
   }
 }
 
+async function tryServerAlpr(fullCanvas) {
+  const token = localStorage.getItem('pwa_auth_token');
+  const blob = await new Promise(resolve => fullCanvas.toBlob(resolve, 'image/jpeg', 0.88));
+  if (!blob) return { available: false };
+
+  const formData = new FormData();
+  formData.append('file', blob, 'plate.jpg');
+
+  appendPlateDebugLog(`Invio immagine completa (${fullCanvas.width}x${fullCanvas.height}, ${Math.round(blob.size / 1024)} KB) ad ALPR server...`);
+  setPlateScannerStatus('<i class="bi bi-cpu-fill text-warning me-1"></i> Analisi neurale ALPR sul server in corso...', 45);
+
+  try {
+    const res = await apiFetch('/automezzi/leggi-targa', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}` },
+      body: formData
+    });
+
+    if (!res) {
+      appendPlateDebugLog('ALPR server: nessuna risposta, passo a fallback Tesseract.js.');
+      return { available: false };
+    }
+    if (res.status === 503 || res.status === 404 || res.status === 405 || res.status === 422) {
+      appendPlateDebugLog(`ALPR server non attivo (HTTP ${res.status}), passo a fallback Tesseract.js.`);
+      return { available: false };
+    }
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => '');
+      appendPlateDebugLog(`ALPR server errore HTTP ${res.status}: ${errTxt.slice(0, 120)}`);
+      return { available: false };
+    }
+
+    const data = await res.json();
+    appendPlateDebugLog(
+      `ALPR OK -> plate="${data.plate_normalized || ''}" (raw="${data.plate_raw || ''}", conf=${Math.round((data.confidence || 0) * 100)}%, ang=${data.angle || 0}°) -> ${data.totale || 0} match DB`
+    );
+    return { available: true, data };
+  } catch (err) {
+    appendPlateDebugLog(`ALPR server eccezione (${err.message}), passo a fallback Tesseract.js.`);
+    return { available: false };
+  }
+}
+
 async function captureAndDecodePlate() {
   resetPlateDebugLog();
   const videoEl = document.getElementById('plate-scanner-video');
   const reticleEl = document.getElementById('plate-scanner-reticle');
   const canvasEl = document.getElementById('plate-scanner-canvas');
+  const captureBtn = document.getElementById('btn-plate-capture');
+  const nativeBtn = document.getElementById('btn-plate-native-photo');
+  const resultInput = document.getElementById('plate-scanner-result-input');
+  const prevImg = document.getElementById('plate-scanner-debug-preview');
+
   if (!videoEl || !canvasEl || !videoEl.videoWidth || !videoEl.videoHeight) {
     appendPlateDebugLog('Video non pronto (videoWidth/videoHeight = 0).');
     setPlateScannerStatus('<i class="bi bi-exclamation-triangle-fill text-warning me-1"></i> Fotocamera non ancora pronta. Attendi un istante o usa "Foto Nativa".', null);
@@ -2606,9 +2654,48 @@ async function captureAndDecodePlate() {
 
   const vw = videoEl.videoWidth;
   const vh = videoEl.videoHeight;
-  let cropX, cropY, cropW, cropH;
 
-  // Mappa esattamente le coordinate visibili del mirino tenendo conto di object-fit: cover
+  // 1. Prepara il frame completo (max 1280px) per il motore neurale ALPR sul server
+  const fullCanvas = document.createElement('canvas');
+  const fScale = Math.max(vw, vh) > 1280 ? (1280 / Math.max(vw, vh)) : 1;
+  fullCanvas.width = Math.round(vw * fScale);
+  fullCanvas.height = Math.round(vh * fScale);
+  fullCanvas.getContext('2d').drawImage(videoEl, 0, 0, fullCanvas.width, fullCanvas.height);
+
+  if (prevImg) {
+    try {
+      prevImg.src = fullCanvas.toDataURL('image/jpeg', 0.8);
+      prevImg.classList.remove('d-none');
+    } catch (e) {}
+  }
+
+  if (captureBtn) captureBtn.disabled = true;
+  if (nativeBtn) nativeBtn.disabled = true;
+
+  try {
+    const alprRes = await tryServerAlpr(fullCanvas);
+    if (alprRes.available) {
+      const d = alprRes.data || {};
+      if (d.plate_normalized) {
+        if (resultInput) resultInput.value = d.plate_normalized;
+        renderPlateMatches(d.plate_normalized, d.risultati || [], d.confidence);
+      } else {
+        setPlateScannerStatus(
+          '<i class="bi bi-exclamation-triangle-fill text-warning me-1"></i> Nessuna targa rilevata nell\'immagine. Avvicinati leggermente o riprova.',
+          null
+        );
+        const matchesEl = document.getElementById('plate-scanner-matches');
+        if (matchesEl) matchesEl.innerHTML = '';
+      }
+      return;
+    }
+  } finally {
+    if (captureBtn && plateScannerStream) captureBtn.disabled = false;
+    if (nativeBtn) nativeBtn.disabled = false;
+  }
+
+  // 2. Fallback locale Tesseract.js sul ritaglio del mirino
+  let cropX, cropY, cropW, cropH;
   const vRect = videoEl.getBoundingClientRect();
   const rRect = reticleEl ? reticleEl.getBoundingClientRect() : null;
 
@@ -2622,7 +2709,6 @@ async function captureAndDecodePlate() {
     const relLeft = (rRect.left - vRect.left) + offsetX;
     const relTop = (rRect.top - vRect.top) + offsetY;
 
-    // Aggiungi un piccolo margine (8%) attorno al mirino per non tagliare lettere ai bordi
     const padX = (rRect.width / scale) * 0.08;
     const padY = (rRect.height / scale) * 0.12;
 
@@ -2630,19 +2716,17 @@ async function captureAndDecodePlate() {
     cropY = Math.max(0, Math.round(relTop / scale - padY));
     cropW = Math.min(vw - cropX, Math.round(rRect.width / scale + padX * 2));
     cropH = Math.min(vh - cropY, Math.round(rRect.height / scale + padY * 2));
-    appendPlateDebugLog(`Video ${vw}x${vh} (box ${Math.round(vRect.width)}x${Math.round(vRect.height)}) -> crop mirino x=${cropX}, y=${cropY}, w=${cropW}, h=${cropH}`);
+    appendPlateDebugLog(`Fallback crop mirino: x=${cropX}, y=${cropY}, w=${cropW}, h=${cropH}`);
   } else {
     cropW = Math.round(vw * 0.82);
     cropH = Math.round(vh * 0.42);
     cropX = Math.round((vw - cropW) / 2);
     cropY = Math.round((vh - cropH) / 2);
-    appendPlateDebugLog(`Video ${vw}x${vh} -> crop fallback x=${cropX}, y=${cropY}, w=${cropW}, h=${cropH}`);
   }
 
   canvasEl.width = Math.max(1, cropW);
   canvasEl.height = Math.max(1, cropH);
-  const ctx = canvasEl.getContext('2d');
-  ctx.drawImage(videoEl, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+  canvasEl.getContext('2d').drawImage(videoEl, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
 
   await decodePlateFromSourceCanvas(canvasEl);
 }
@@ -2651,23 +2735,115 @@ function handlePlateNativeFile(file) {
   resetPlateDebugLog();
   appendPlateDebugLog(`Foto nativa selezionata: ${file.name} (${Math.round(file.size / 1024)} KB)`);
   const canvasEl = document.getElementById('plate-scanner-canvas');
+  const captureBtn = document.getElementById('btn-plate-capture');
+  const nativeBtn = document.getElementById('btn-plate-native-photo');
+  const resultInput = document.getElementById('plate-scanner-result-input');
+  const prevImg = document.getElementById('plate-scanner-debug-preview');
   if (!canvasEl) return;
 
   const reader = new FileReader();
   reader.onload = (ev) => {
     const img = new Image();
     img.onload = async () => {
-      const maxW = 1200;
-      const scale = img.width > maxW ? (maxW / img.width) : 1;
+      const maxSide = 1280;
+      const scale = Math.max(img.width, img.height) > maxSide ? (maxSide / Math.max(img.width, img.height)) : 1;
       canvasEl.width = Math.round(img.width * scale);
       canvasEl.height = Math.round(img.height * scale);
-      const ctx = canvasEl.getContext('2d');
-      ctx.drawImage(img, 0, 0, canvasEl.width, canvasEl.height);
+      canvasEl.getContext('2d').drawImage(img, 0, 0, canvasEl.width, canvasEl.height);
+
+      if (prevImg) {
+        try {
+          prevImg.src = canvasEl.toDataURL('image/jpeg', 0.8);
+          prevImg.classList.remove('d-none');
+        } catch (e) {}
+      }
+
+      if (captureBtn) captureBtn.disabled = true;
+      if (nativeBtn) nativeBtn.disabled = true;
+      try {
+        const alprRes = await tryServerAlpr(canvasEl);
+        if (alprRes.available) {
+          const d = alprRes.data || {};
+          if (d.plate_normalized) {
+            if (resultInput) resultInput.value = d.plate_normalized;
+            renderPlateMatches(d.plate_normalized, d.risultati || [], d.confidence);
+          } else {
+            setPlateScannerStatus(
+              '<i class="bi bi-exclamation-triangle-fill text-warning me-1"></i> Nessuna targa rilevata nella foto. Riprova o inseriscila manualmente sotto.',
+              null
+            );
+            const matchesEl = document.getElementById('plate-scanner-matches');
+            if (matchesEl) matchesEl.innerHTML = '';
+          }
+          return;
+        }
+      } finally {
+        if (captureBtn && plateScannerStream) captureBtn.disabled = false;
+        if (nativeBtn) nativeBtn.disabled = false;
+      }
+
       await decodePlateFromSourceCanvas(canvasEl);
     };
     img.src = ev.target.result;
   };
   reader.readAsDataURL(file);
+}
+
+function renderPlateMatches(qDisplay, risultati, alprConfidence = null) {
+  const matchesEl = document.getElementById('plate-scanner-matches');
+  lastScannedVehiclesMap = {};
+
+  const confSuffix = (typeof alprConfidence === 'number' && alprConfidence > 0)
+    ? ` <span class="badge bg-info text-dark ms-1">ALPR ${Math.round(alprConfidence * 100)}%</span>`
+    : '';
+
+  setPlateScannerStatus(
+    risultati.length > 0
+      ? `<i class="bi bi-check-circle-fill text-success me-1"></i> Targa <strong>${qDisplay}</strong>${confSuffix} — trovati <strong>${risultati.length}</strong> automezzi nel DB.`
+      : `<i class="bi bi-search text-warning me-1"></i> Targa letta: <strong>${qDisplay}</strong>${confSuffix}, nessun veicolo trovato nel DB. Puoi correggerla sopra e riprovare.`,
+    null
+  );
+
+  if (!matchesEl) return;
+  if (risultati.length === 0) {
+    matchesEl.innerHTML = `
+      <div class="alert alert-secondary bg-slate-800 text-slate-300 border-slate-700 small mb-0">
+        <i class="bi bi-exclamation-circle text-warning me-1"></i>
+        Nessun automezzo trovato nel database per <strong>${qDisplay}</strong>. Verifica la targa o scatta una nuova foto.
+      </div>
+    `;
+    return;
+  }
+
+  matchesEl.innerHTML = risultati.map(item => {
+    const v = item.veicolo;
+    lastScannedVehiclesMap[v.automezzo_id] = v;
+    const badgeHtml = item.match_type === 'esatto'
+      ? '<span class="badge bg-success">Corrispondenza esatta</span>'
+      : (item.match_type === 'parziale'
+        ? '<span class="badge bg-info text-dark">Corrispondenza parziale</span>'
+        : '<span class="badge bg-warning text-dark">Targa simile</span>');
+    const statoColor = v.stato === 'Disponibile' ? 'text-success' : (v.stato === 'In Manutenzione' ? 'text-danger' : 'text-warning');
+    return `
+      <div class="p-3 rounded-3 bg-slate-800 border border-slate-700 mb-2 d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-2">
+        <div>
+          <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+            <span class="badge bg-slate-900 border border-warning text-warning font-monospace fs-6">${v.targa}</span>
+            <strong class="text-white">${v.marca_nome || ''} ${v.modello || ''}</strong>
+            ${badgeHtml}
+          </div>
+          <div class="small text-slate-300">
+            <span class="${statoColor} fw-semibold">${v.stato || 'N/D'}</span>
+            &bull; Sede: <strong>${v.sede_attuale_nome || v.sede_assegnata_nome || 'N/D'}</strong>
+            &bull; ${(v.km_attuali || 0).toLocaleString('it-IT')} km
+          </div>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary fw-bold text-nowrap" onclick="openScannedVehicleDetail(${v.automezzo_id})">
+          <i class="bi bi-card-list me-1"></i> Apri Scheda
+        </button>
+      </div>
+    `;
+  }).join('');
 }
 
 function levenshteinClient(a, b) {

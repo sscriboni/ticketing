@@ -4,10 +4,11 @@ import time
 import hashlib
 import secrets
 import logging
+import threading
 from logging.handlers import RotatingFileHandler
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta
-from fastapi import FastAPI, HTTPException, Header, Depends, status, Request, Query, BackgroundTasks
+from fastapi import FastAPI, HTTPException, Header, Depends, status, Request, Query, BackgroundTasks, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -985,6 +986,174 @@ def cerca_automezzo_per_targa(q: str = "", user: dict = Depends(get_current_user
             }
             for m in top
         ]
+    }
+
+
+# ============================================================================
+# ALPR NEURALE ON-PREMISE (fast-alpr ONNX + OpenCV, lazy-loaded)
+# ============================================================================
+_ALPR_ENGINE = None
+_ALPR_INIT_ERROR = None
+_ALPR_LOCK = threading.Lock()
+MAX_PLATE_UPLOAD_BYTES = 8 * 1024 * 1024  # 8 MB
+
+
+def _get_alpr_engine():
+    global _ALPR_ENGINE, _ALPR_INIT_ERROR
+    if _ALPR_ENGINE is not None:
+        return _ALPR_ENGINE
+    if _ALPR_INIT_ERROR is not None:
+        return None
+    with _ALPR_LOCK:
+        if _ALPR_ENGINE is not None:
+            return _ALPR_ENGINE
+        if _ALPR_INIT_ERROR is not None:
+            return None
+        try:
+            from fast_alpr import ALPR
+            api_logger.info("[ALPR] Inizializzazione modello neurale fast-alpr (ONNX CPU, targhe europee)...")
+            _ALPR_ENGINE = ALPR(
+                detector_model="yolo-v9-t-384-license-plate-end2end",
+                ocr_model="european-plates-mobile-vit-v2-model"
+            )
+            api_logger.info("[ALPR] Modello fast-alpr caricato con successo.")
+        except Exception as ex:
+            _ALPR_INIT_ERROR = str(ex)
+            api_logger.warning("[ALPR] fast-alpr non disponibile sul server: %s", ex)
+            return None
+    return _ALPR_ENGINE
+
+
+def _rotate_image_bound(cv2_mod, image, angle_deg: float):
+    if angle_deg == 0:
+        return image
+    if angle_deg == 90:
+        return cv2_mod.rotate(image, cv2_mod.ROTATE_90_CLOCKWISE)
+    if angle_deg == 180:
+        return cv2_mod.rotate(image, cv2_mod.ROTATE_180)
+    if angle_deg == 270:
+        return cv2_mod.rotate(image, cv2_mod.ROTATE_90_COUNTERCLOCKWISE)
+    h, w = image.shape[:2]
+    center = (w / 2.0, h / 2.0)
+    mat = cv2_mod.getRotationMatrix2D(center, angle_deg, 1.0)
+    cos_a = abs(mat[0, 0])
+    sin_a = abs(mat[0, 1])
+    new_w = int((h * sin_a) + (w * cos_a))
+    new_h = int((h * cos_a) + (w * sin_a))
+    mat[0, 2] += (new_w / 2.0) - center[0]
+    mat[1, 2] += (new_h / 2.0) - center[1]
+    return cv2_mod.warpAffine(image, mat, (new_w, new_h), borderValue=(255, 255, 255))
+
+
+@app.post("/api/automezzi/leggi-targa")
+@app.post("/automezzi/leggi-targa")
+async def leggi_targa_alpr(
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    """
+    Riconoscimento neurale targa da immagine (supporta angolazioni prospettiche e rotazioni)
+    tramite fast-alpr (ONNX on-premise) + ricerca fuzzy immediata sul DB automezzi.
+    """
+    alpr = _get_alpr_engine()
+    if alpr is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Motore ALPR non installato sul server (installare: pip install 'fast-alpr[onnx]' opencv-python-headless)."
+        )
+
+    try:
+        import cv2
+        import numpy as np
+    except Exception as ex:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Dipendenze OpenCV/NumPy non disponibili sul server: {ex}"
+        )
+
+    img_bytes = await file.read()
+    if not img_bytes:
+        raise HTTPException(status_code=400, detail="Immagine vuota.")
+    if len(img_bytes) > MAX_PLATE_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Immagine troppo grande (massimo 8 MB).")
+
+    np_buf = np.frombuffer(img_bytes, dtype=np.uint8)
+    img_bgr = cv2.imdecode(np_buf, cv2.IMREAD_COLOR)
+    if img_bgr is None:
+        raise HTTPException(status_code=400, detail="Formato immagine non valido o corrotto.")
+
+    # Ridimensiona se molto grande per mantenere l'inferenza rapida su CPU
+    h, w = img_bgr.shape[:2]
+    max_side = max(h, w)
+    if max_side > 1600:
+        scale = 1600.0 / max_side
+        img_bgr = cv2.resize(img_bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+
+    # Prova 0° prima; se non trova una targa ad alta confidenza, prova rotazioni inclinate e orientamenti 90°/270°/180°
+    angles_to_try = [0, -15, 15, 90, 270, 180]
+    detections = []
+    best_det = None
+
+    for ang in angles_to_try:
+        try:
+            test_img = _rotate_image_bound(cv2, img_bgr, ang)
+            res_list = alpr.predict(test_img) or []
+            for r_item in res_list:
+                ocr_obj = getattr(r_item, "ocr", None)
+                if not ocr_obj:
+                    continue
+                raw_txt = _normalize_plate_text(getattr(ocr_obj, "text", "") or "")
+                conf_val = float(getattr(ocr_obj, "confidence", 0.0) or 0.0)
+                if len(raw_txt) < 4:
+                    continue
+                norm_txt = _normalize_italian_plate(raw_txt)
+                det = {
+                    "raw": raw_txt,
+                    "normalized": norm_txt,
+                    "confidence": round(conf_val, 4),
+                    "angle": ang,
+                }
+                detections.append(det)
+                if best_det is None or det["confidence"] > best_det["confidence"]:
+                    best_det = det
+
+            # Uscita anticipata se troviamo subito una targa italiana valida con buona confidenza
+            if best_det and len(best_det["normalized"]) == 7 and best_det["confidence"] >= 0.65:
+                break
+        except Exception as ex:
+            api_logger.warning("[ALPR] Errore inferenza angolo %s°: %s", ang, ex)
+
+    if not best_det:
+        api_logger.info("[ALPR] Utente '%s' (ID: %s): nessuna targa rilevata nell'immagine.", user.get("username"), user.get("user_id"))
+        return {
+            "engine": "fast-alpr",
+            "plate_raw": "",
+            "plate_normalized": "",
+            "confidence": 0.0,
+            "detections": [],
+            "totale": 0,
+            "risultati": [],
+        }
+
+    # Esegue la ricerca fuzzy nel DB automezzi con il miglior risultato ALPR
+    db_search = cerca_automezzo_per_targa(q=best_det["normalized"], user=user)
+
+    api_logger.info(
+        "[ALPR] Utente '%s' (ID: %s) -> targa '%s' (raw='%s', conf=%.2f, ang=%d°) -> %d match DB",
+        user.get("username"), user.get("user_id"),
+        best_det["normalized"], best_det["raw"], best_det["confidence"], best_det["angle"],
+        db_search["totale"]
+    )
+
+    return {
+        "engine": "fast-alpr",
+        "plate_raw": best_det["raw"],
+        "plate_normalized": best_det["normalized"],
+        "confidence": best_det["confidence"],
+        "angle": best_det["angle"],
+        "detections": detections[:5],
+        "totale": db_search["totale"],
+        "risultati": db_search["risultati"],
     }
 
 
