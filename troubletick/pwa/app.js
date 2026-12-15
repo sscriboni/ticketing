@@ -2131,13 +2131,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Controllo automatico aggiornamenti quando la scheda torna visibile / in focus
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && navigator.serviceWorker.controller) {
-        navigator.serviceWorker.getRegistration().then(reg => {
-          if (reg && typeof reg.update === 'function') reg.update();
-        });
+      if (document.visibilityState === 'visible') {
+        if (navigator.serviceWorker.controller) {
+          navigator.serviceWorker.getRegistration().then(reg => {
+            if (reg && typeof reg.update === 'function') reg.update();
+          });
+        }
+        checkPwaVersionUpdate();
       }
     });
   }
+
+  // Avvio controllo automatico nuove versioni (all'avvio, al focus/online e ogni 2 minuti)
+  setTimeout(() => checkPwaVersionUpdate(), 2500);
+  window.addEventListener('focus', () => checkPwaVersionUpdate());
+  window.addEventListener('online', () => checkPwaVersionUpdate());
+  setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      checkPwaVersionUpdate();
+    }
+  }, 120000);
 
   // Event listener per Lettore Targhe (OCR Fotocamera)
   const plateModalEl = document.getElementById('modal-scanner-targa');
@@ -2657,6 +2670,51 @@ function handlePlateNativeFile(file) {
   reader.readAsDataURL(file);
 }
 
+function levenshteinClient(a, b) {
+  if (a === b) return 0;
+  if (!a) return b.length;
+  if (!b) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const curr = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr.push(Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost));
+    }
+    prev = curr;
+  }
+  return prev[b.length];
+}
+
+function matchPlatesClientSide(qRaw, vehicles) {
+  const qClean = (qRaw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const qIt = normalizeItalianPlateClient(qClean);
+  const matches = [];
+
+  (vehicles || []).forEach(v => {
+    const tClean = (v.targa || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!tClean) return;
+
+    if (tClean === qClean || tClean === qIt) {
+      matches.push({ match_type: 'esatto', distance: 0, score: 100, veicolo: v });
+      return;
+    }
+    if (qClean.length >= 4 && (tClean.includes(qClean) || tClean.includes(qIt))) {
+      matches.push({ match_type: 'parziale', distance: 0, score: 90, veicolo: v });
+      return;
+    }
+    if (qClean.length >= 5 && tClean.length >= 5) {
+      const dist = Math.min(levenshteinClient(tClean, qClean), levenshteinClient(tClean, qIt));
+      if (dist <= 2) {
+        matches.push({ match_type: 'simile', distance: dist, score: Math.max(50, 85 - dist * 15), veicolo: v });
+      }
+    }
+  });
+
+  matches.sort((a, b) => (b.score - a.score) || (a.distance - b.distance) || (a.veicolo.targa || '').localeCompare(b.veicolo.targa || ''));
+  return matches.slice(0, 5);
+}
+
 async function searchPlateInDb(overrideQuery = null) {
   const resultInput = document.getElementById('plate-scanner-result-input');
   const matchesEl = document.getElementById('plate-scanner-matches');
@@ -2677,14 +2735,39 @@ async function searchPlateInDb(overrideQuery = null) {
   }
 
   try {
-    const res = await apiFetch(`/automezzi/cerca-targa?q=${encodeURIComponent(qRaw)}`, {
-      headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
-    });
-    if (!res || !res.ok) {
-      throw new Error('Errore durante la ricerca sul server.');
+    let risultati = null;
+
+    // 1. Prova prima l'endpoint dedicato /automezzi/cerca-targa
+    try {
+      const res = await apiFetch(`/automezzi/cerca-targa?q=${encodeURIComponent(qRaw)}`, {
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
+      });
+      if (res && res.ok) {
+        const data = await res.json();
+        risultati = data.risultati || [];
+        appendPlateDebugLog(`API /automezzi/cerca-targa -> OK (${risultati.length} risultati)`);
+      } else {
+        appendPlateDebugLog(`API /automezzi/cerca-targa -> HTTP ${res ? res.status : 'NO_RES'}, passo a fallback /automezzi`);
+      }
+    } catch (e1) {
+      appendPlateDebugLog(`API /automezzi/cerca-targa errore (${e1.message}), passo a fallback /automezzi`);
     }
-    const data = await res.json();
-    const risultati = data.risultati || [];
+
+    // 2. Fallback automatico su GET /automezzi + fuzzy matching client-side
+    if (risultati === null) {
+      const resAll = await apiFetch('/automezzi', {
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
+      });
+      if (!resAll || !resAll.ok) {
+        appendPlateDebugLog(`Fallback /automezzi -> HTTP ${resAll ? resAll.status : 'NO_RES'}`);
+        throw new Error(`Errore HTTP ${resAll ? resAll.status : 'rete'} durante il recupero degli automezzi.`);
+      }
+      const dataAll = await resAll.json();
+      const lista = dataAll.automezzi || [];
+      risultati = matchPlatesClientSide(qRaw, lista);
+      appendPlateDebugLog(`Fallback /automezzi (${lista.length} mezzi) -> ${risultati.length} corrispondenze trovate`);
+    }
+
     lastScannedVehiclesMap = {};
 
     setPlateScannerStatus(
@@ -2766,4 +2849,83 @@ function openScannedVehicleDetail(automezzoId) {
       openVehicleDetailModal(v);
     }
   }, 200);
+}
+
+// ============================================================================
+// RILEVAMENTO AUTOMATICO NUOVE VERSIONI PWA (Polling su version.js no-store)
+// ============================================================================
+let pwaUpdateCheckInFlight = false;
+let pwaDetectedRemoteVersion = null;
+
+async function checkPwaVersionUpdate() {
+  if (pwaUpdateCheckInFlight) return;
+  pwaUpdateCheckInFlight = true;
+  try {
+    const res = await fetch(`./version.js?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res || !res.ok) return;
+    const text = await res.text();
+    const match = text.match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+    if (!match || !match[1]) return;
+
+    const remoteVersion = match[1].trim();
+    const localVersion = (window.APP_VERSION || '').trim();
+
+    if (remoteVersion && localVersion && remoteVersion !== localVersion) {
+      pwaDetectedRemoteVersion = remoteVersion;
+      console.log(`[PWA UPDATE] Rilevata nuova versione sul server: v${remoteVersion} (locale: v${localVersion})`);
+      showPwaUpdateBanner(remoteVersion, localVersion);
+
+      // Sollecita anche l'aggiornamento del Service Worker in background
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistration().then(reg => {
+          if (reg && typeof reg.update === 'function') reg.update();
+        }).catch(() => {});
+      }
+    }
+  } catch (err) {
+    // Offline o rete temporaneamente non raggiungibile: ignora silenziosamente
+  } finally {
+    pwaUpdateCheckInFlight = false;
+  }
+}
+
+function showPwaUpdateBanner(remoteVersion, localVersion) {
+  const banner = document.getElementById('pwa-update-banner');
+  const txt = document.getElementById('pwa-update-version-text');
+  if (txt) {
+    txt.textContent = `Versione v${remoteVersion} pronta (attuale v${localVersion})`;
+  }
+  if (banner) {
+    banner.classList.remove('d-none');
+  }
+}
+
+async function applyPwaUpdate() {
+  const btn = document.getElementById('btn-apply-pwa-update');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Aggiorno...';
+  }
+  try {
+    // 1. Svuota tutte le cache PWA obsolete
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map(k => caches.delete(k)));
+    }
+    // 2. Attiva l'eventuale nuovo Service Worker in attesa
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        await reg.update().catch(() => {});
+        if (reg.waiting) {
+          reg.waiting.postMessage('SKIP_WAITING');
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('[PWA UPDATE] Errore pulizia cache:', e);
+  } finally {
+    // 3. Ricarica forzata della pagina con la nuova versione
+    window.location.reload();
+  }
 }

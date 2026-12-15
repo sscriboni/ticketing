@@ -56,8 +56,8 @@ self.addEventListener('message', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Non memorizzare in cache le chiamate API REST o le richieste diverse da GET
-  if (event.request.method !== 'GET' || url.pathname.includes('/api') || url.pathname.includes('/login') || url.pathname.includes('/logout')) {
+  // Non memorizzare in cache le chiamate API REST, version.js o le richieste diverse da GET
+  if (event.request.method !== 'GET' || url.pathname.includes('/api') || url.pathname.includes('/login') || url.pathname.includes('/logout') || url.pathname.endsWith('/version.js')) {
     return;
   }
 
