@@ -702,7 +702,7 @@ def get_automezzi(
                        a.reparto_assegnato_id, COALESCE(r.nome, '') as reparto_assegnato_nome,
                        a.fornitore, a.classe_euro, COALESCE(a.escluso_prenotazione, 0) as escluso_prenotazione,
                        COALESCE(a.posizione_parcheggio, '') as posizione_parcheggio,
-                       COALESCE(a.messaggio_carpooling, '') as istruzioni,
+                       COALESCE(r.messaggio_carpooling, '') as istruzioni,
                        (SELECT v.viaggio_id FROM viaggi_automezzi v 
                         WHERE v.automezzo_id = a.automezzo_id 
                           AND (v.ora_arrivo IS NULL OR v.ora_arrivo = '') 
@@ -1009,7 +1009,7 @@ def get_automezzo_detail(automezzo_id: int, user: dict = Depends(get_current_use
                        a.reparto_assegnato_id, COALESCE(r.nome, '') as reparto_assegnato_nome,
                        a.fornitore, a.classe_euro, COALESCE(a.escluso_prenotazione, 0) as escluso_prenotazione,
                        COALESCE(a.posizione_parcheggio, '') as posizione_parcheggio,
-                       COALESCE(a.messaggio_carpooling, '') as istruzioni,
+                       COALESCE(r.messaggio_carpooling, '') as istruzioni,
                        (SELECT v.viaggio_id FROM viaggi_automezzi v 
                         WHERE v.automezzo_id = a.automezzo_id 
                           AND (v.ora_arrivo IS NULL OR v.ora_arrivo = '') 
