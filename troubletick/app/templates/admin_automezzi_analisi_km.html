@@ -17,17 +17,20 @@
       background-color: #f8fafc;
       color: #1e293b;
     }
+
     .card-clean {
       border-radius: 14px;
       border: 1px solid #e2e8f0;
       box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
     }
+
     .table-km-matrix th,
     .table-km-matrix td {
       font-size: 0.82rem;
       vertical-align: middle;
       white-space: nowrap;
     }
+
     .sticky-vehicle-col {
       position: sticky;
       left: 0;
@@ -38,13 +41,16 @@
       white-space: normal !important;
       box-shadow: 2px 0 6px rgba(15, 23, 42, 0.06);
     }
-    .row-anomalia > td {
+
+    .row-anomalia>td {
       background-color: #fffbeb !important;
     }
-    .row-anomalia > td.sticky-vehicle-col {
+
+    .row-anomalia>td.sticky-vehicle-col {
       background-color: #fef3c7 !important;
       border-left: 4px solid #f59e0b !important;
     }
+
     .km-cell-cum {
       color: #b45309;
       font-weight: 600;
@@ -66,17 +72,20 @@
         </h1>
         <p class="text-muted small mb-0">
           Riepilogo utilizzi chilometrici su base mensile &mdash; <strong>{{ periodo_label }}</strong>.
-          I veicoli con KM=0, una sola rilevazione, nessun dato nel periodo o aggiornamento più vecchio di <strong>30 giorni</strong> vengono evidenziati automaticamente.
+          I veicoli con KM=0, una sola rilevazione, nessun dato nel periodo o aggiornamento più vecchio di <strong>30
+            giorni</strong> vengono evidenziati automaticamente.
         </p>
       </div>
       <div class="d-flex flex-wrap gap-2">
-        <form method="post" action="/admin/automezzi/rifornimenti/sincronizza-km" class="d-inline" onsubmit="return confirm('Sincronizzare il Registro Storico KM e i contachilometri da tutti i rifornimenti già importati?')">
-          <button type="submit" class="btn btn-outline-primary btn-sm fw-bold" title="Popola lo storico KM e aggiorna i contachilometri da tutti i rifornimenti già presenti">
+        <form method="post" action="/admin/automezzi/rifornimenti/sincronizza-km" class="d-inline"
+          onsubmit="return confirm('Sincronizzare il Registro Storico KM e i contachilometri da tutti i rifornimenti già importati?')">
+          <button type="submit" class="btn btn-outline-primary btn-sm fw-bold"
+            title="Popola lo storico KM e aggiorna i contachilometri da tutti i rifornimenti già presenti">
             <i class="bi bi-arrow-repeat me-1"></i> Sincronizza KM da Rifornimenti
           </button>
         </form>
         <a href="/admin/automezzi/analisi-km/esporta/csv?periodo={{ filters.periodo }}&reparto_id={{ filters.reparto_id }}&sede_id={{ filters.sede_id }}&q={{ filters.q | urlencode }}&solo_anomalie={{ '1' if filters.solo_anomalie else '' }}&carte_disabilitate={{ filters.carte_disabilitate }}"
-           class="btn btn-success btn-sm fw-bold">
+          class="btn btn-success btn-sm fw-bold">
           <i class="bi bi-file-earmark-spreadsheet me-1"></i> Esporta CSV
         </a>
         <a href="/admin/automezzi" class="btn btn-outline-secondary btn-sm">
@@ -86,9 +95,12 @@
     </div>
 
     {% if request.query_params.get('sync_km_records') is not none %}
-    <div class="alert alert-success alert-dismissible fade show shadow-sm border-start border-success border-4 mb-4" role="alert">
+    <div class="alert alert-success alert-dismissible fade show shadow-sm border-start border-success border-4 mb-4"
+      role="alert">
       <i class="bi bi-speedometer2 me-2"></i>
-      <strong>Sincronizzazione KM completata:</strong> aggiunte <strong>{{ request.query_params.get('sync_km_records') }}</strong> nuove rilevazioni nel Registro Storico KM e aggiornato il contachilometri di <strong>{{ request.query_params.get('sync_km_vehicles') }}</strong> autoveicoli.
+      <strong>Sincronizzazione KM completata:</strong> aggiunte <strong>{{ request.query_params.get('sync_km_records')
+        }}</strong> nuove rilevazioni nel Registro Storico KM e aggiornato il contachilometri di <strong>{{
+        request.query_params.get('sync_km_vehicles') }}</strong> autoveicoli.
       <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Chiudi"></button>
     </div>
     {% endif %}
@@ -106,7 +118,8 @@
           </div>
           {% if stats.totale_carte_escluse > 0 and filters.carte_disabilitate != 'includi' %}
           <div class="small text-warning-emphasis mt-1">
-            <i class="bi bi-slash-circle me-1"></i>{{ stats.totale_carte_escluse }} esclusi da medie (carta disabilitata)
+            <i class="bi bi-slash-circle me-1"></i>{{ stats.totale_carte_escluse }} esclusi da medie (carta
+            disabilitata)
           </div>
           {% endif %}
         </div>
@@ -115,7 +128,8 @@
         <div class="card card-clean bg-white p-3 h-100">
           <div class="small text-muted fw-semibold text-uppercase">KM Totali nel Periodo</div>
           <div class="fs-3 fw-bold text-primary mt-1">
-            {{ "{:,}".format(stats.totale_km_periodo).replace(",", ".") }} <span class="fs-6 fw-normal text-muted">km</span>
+            {{ "{:,}".format(stats.totale_km_periodo).replace(",", ".") }} <span
+              class="fs-6 fw-normal text-muted">km</span>
           </div>
         </div>
       </div>
@@ -123,12 +137,14 @@
         <div class="card card-clean bg-white p-3 h-100">
           <div class="small text-muted fw-semibold text-uppercase">Media KM / Veicolo Attivo</div>
           <div class="fs-3 fw-bold text-success mt-1">
-            {{ "{:,.1f}".format(stats.media_km_veicolo).replace(",", "X").replace(".", ",").replace("X", ".") }} <span class="fs-6 fw-normal text-muted">km</span>
+            {{ "{:,.1f}".format(stats.media_km_veicolo).replace(",", "X").replace(".", ",").replace("X", ".") }} <span
+              class="fs-6 fw-normal text-muted">km</span>
           </div>
         </div>
       </div>
       <div class="col-6 col-lg-3">
-        <div class="card card-clean bg-white p-3 h-100 {% if stats.totale_anomalie > 0 %}border-warning border-2{% endif %}">
+        <div
+          class="card card-clean bg-white p-3 h-100 {% if stats.totale_anomalie > 0 %}border-warning border-2{% endif %}">
           <div class="small text-muted fw-semibold text-uppercase d-flex justify-content-between align-items-center">
             <span>Dati Insufficienti / &gt;30gg</span>
             <i class="bi bi-exclamation-triangle-fill text-warning"></i>
@@ -146,9 +162,11 @@
         <div class="col-12 col-md-3 col-lg-2">
           <label class="form-label small fw-bold mb-1">Finestra Temporale (1 Anno)</label>
           <select name="periodo" class="form-select form-select-sm" onchange="this.form.submit()">
-            <option value="rolling12" {% if filters.periodo == 'rolling12' %}selected{% endif %}>Ultimi 12 mesi (mobile)</option>
+            <option value="rolling12" {% if filters.periodo=='rolling12' %}selected{% endif %}>Ultimi 12 mesi (mobile)
+            </option>
             {% for y in available_years %}
-            <option value="{{ y }}" {% if filters.periodo == (y|string) %}selected{% endif %}>Anno {{ y }} (Gen–Dic)</option>
+            <option value="{{ y }}" {% if filters.periodo==(y|string) %}selected{% endif %}>Anno {{ y }} (Gen–Dic)
+            </option>
             {% endfor %}
           </select>
         </div>
@@ -159,7 +177,8 @@
           <select name="reparto_id" class="form-select form-select-sm" onchange="this.form.submit()">
             <option value="">Tutte le strutture</option>
             {% for rep in reparti_opt %}
-            <option value="{{ rep.reparto_id }}" {% if filters.reparto_id == (rep.reparto_id|string) %}selected{% endif %}>{{ rep.nome }}</option>
+            <option value="{{ rep.reparto_id }}" {% if filters.reparto_id==(rep.reparto_id|string) %}selected{% endif
+              %}>{{ rep.nome }}</option>
             {% endfor %}
           </select>
         </div>
@@ -170,29 +189,34 @@
           <select name="sede_id" class="form-select form-select-sm" onchange="this.form.submit()">
             <option value="">Tutte le sedi</option>
             {% for s in sedi_opt %}
-            <option value="{{ s.sede_id }}" {% if filters.sede_id == (s.sede_id|string) %}selected{% endif %}>{{ s.nome }}</option>
+            <option value="{{ s.sede_id }}" {% if filters.sede_id==(s.sede_id|string) %}selected{% endif %}>{{ s.nome }}
+            </option>
             {% endfor %}
           </select>
         </div>
 
         <div class="col-12 col-md-3 col-lg-2">
           <label class="form-label small fw-bold mb-1">Cerca veicolo</label>
-          <input type="text" name="q" value="{{ filters.q }}" class="form-control form-control-sm" placeholder="Targa, marca, modello...">
+          <input type="text" name="q" value="{{ filters.q }}" class="form-control form-control-sm"
+            placeholder="Targa, marca, modello...">
         </div>
 
         <div class="col-12 col-md-3 col-lg-2">
           <label class="form-label small fw-bold mb-1">Carte disabilitate</label>
           <select name="carte_disabilitate" class="form-select form-select-sm" onchange="this.form.submit()">
-            <option value="escludi_medie" {% if filters.carte_disabilitate == 'escludi_medie' %}selected{% endif %}>Escludi dalle medie</option>
-            <option value="nascondi" {% if filters.carte_disabilitate == 'nascondi' %}selected{% endif %}>Nascondi dalla tabella</option>
-            <option value="includi" {% if filters.carte_disabilitate == 'includi' %}selected{% endif %}>Includi nei calcoli</option>
+            <option value="escludi_medie" {% if filters.carte_disabilitate=='escludi_medie' %}selected{% endif %}>
+              Escludi dalle medie</option>
+            <option value="nascondi" {% if filters.carte_disabilitate=='nascondi' %}selected{% endif %}>Nascondi dalla
+              tabella</option>
+            <option value="includi" {% if filters.carte_disabilitate=='includi' %}selected{% endif %}>Includi nei
+              calcoli</option>
           </select>
         </div>
 
         <div class="col-12 col-md-4 col-lg-2 d-flex align-items-center pb-1">
           <div class="form-check form-switch mb-0">
-            <input class="form-check-input" type="checkbox" role="switch" id="chkSoloAnomalie" name="solo_anomalie" value="1"
-              {% if filters.solo_anomalie %}checked{% endif %} onchange="this.form.submit()">
+            <input class="form-check-input" type="checkbox" role="switch" id="chkSoloAnomalie" name="solo_anomalie"
+              value="1" {% if filters.solo_anomalie %}checked{% endif %} onchange="this.form.submit()">
             <label class="form-check-label small fw-bold text-danger" for="chkSoloAnomalie">
               Solo dati insufficienti
             </label>
@@ -216,7 +240,8 @@
         <h2 class="h6 fw-bold mb-0 text-dark">
           <i class="bi bi-bar-chart-fill text-primary me-1"></i> Andamento Mensile Utilizzo Flotta ({{ periodo_label }})
         </h2>
-        <span class="small text-muted">Clicca sull'icona grafico di un veicolo nella tabella per il dettaglio singolo</span>
+        <span class="small text-muted">Clicca sull'icona grafico di un veicolo nella tabella per il dettaglio
+          singolo</span>
       </div>
       <div style="height: 220px;">
         <canvas id="fleetMonthlyChart"></canvas>
@@ -225,13 +250,16 @@
 
     <!-- Tabella Matrice 12 Mesi -->
     <div class="card card-clean bg-white overflow-hidden">
-      <div class="card-header bg-white py-3 px-4 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div
+        class="card-header bg-white py-3 px-4 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
         <h2 class="h6 fw-bold mb-0 text-dark">
           <i class="bi bi-table text-primary me-1"></i> Dettaglio Utilizzo Mensile per Automezzo
         </h2>
         <div class="small text-muted d-flex flex-wrap gap-3">
-          <span><i class="bi bi-layers-fill text-warning me-1"></i>Valore cumulato su più mesi (senza letture intermedie)</span>
-          <span><span class="badge bg-warning-subtle text-dark border border-warning">Riga evidenziata</span> = Dati insufficienti o agg. &gt;30gg</span>
+          <span><i class="bi bi-layers-fill text-warning me-1"></i>Valore cumulato su più mesi (senza letture
+            intermedie)</span>
+          <span><span class="badge bg-warning-subtle text-dark border border-warning">Riga evidenziata</span> = Dati
+            insufficienti o agg. &gt;30gg</span>
         </div>
       </div>
 
@@ -252,7 +280,8 @@
           </thead>
           <tbody>
             {% for row in rows %}
-            <tr class="{% if row.excluded_from_stats %}table-secondary opacity-75{% elif row.has_insufficient_data %}row-anomalia{% endif %}">
+            <tr
+              class="{% if row.excluded_from_stats %}table-secondary opacity-75{% elif row.has_insufficient_data %}row-anomalia{% endif %}">
               <td class="sticky-vehicle-col ps-3 py-2">
                 <div class="d-flex align-items-center justify-content-between gap-1">
                   <span class="badge bg-dark text-warning font-monospace">{{ row.targa }}</span>
@@ -262,17 +291,20 @@
                   {{ row.marca_nome }} {{ row.modello }}
                 </div>
                 {% if row.sede_nome %}
-                <div class="text-muted" style="font-size: 0.72rem;"><i class="bi bi-geo-alt me-1"></i>{{ row.sede_nome }}</div>
+                <div class="text-muted" style="font-size: 0.72rem;"><i class="bi bi-geo-alt me-1"></i>{{ row.sede_nome
+                  }}</div>
                 {% endif %}
                 {% if row.excluded_from_stats %}
                 <div class="mt-1">
-                  <span class="badge bg-warning text-dark" style="font-size: 0.66rem;" title="Carta PAN: {{ row.excluded_card_pan }}">
+                  <span class="badge bg-warning text-dark" style="font-size: 0.66rem;"
+                    title="Carta PAN: {{ row.excluded_card_pan }}">
                     <i class="bi bi-slash-circle me-1"></i>Escluso da medie (Carta disabilitata)
                   </span>
                 </div>
                 {% elif row.has_excluded_card %}
                 <div class="mt-1">
-                  <span class="badge bg-warning-subtle text-dark border border-warning" style="font-size: 0.66rem;" title="Carta PAN: {{ row.excluded_card_pan }}">
+                  <span class="badge bg-warning-subtle text-dark border border-warning" style="font-size: 0.66rem;"
+                    title="Carta PAN: {{ row.excluded_card_pan }}">
                     <i class="bi bi-slash-circle me-1"></i>Carta disabilitata (incluso)
                   </span>
                 </div>
@@ -287,57 +319,59 @@
               </td>
               <td class="text-end fw-semibold">
                 {% if row.excluded_from_stats %}
-                  <span class="text-muted fw-normal">&mdash;</span>
+                <span class="text-muted fw-normal">&mdash;</span>
                 {% else %}
-                  {{ "{:,}".format(row.km_attuali or 0).replace(",", ".") }}
+                {{ "{:,}".format(row.km_attuali or 0).replace(",", ".") }}
                 {% endif %}
               </td>
               <td class="text-center">
                 {% if row.excluded_from_stats %}
-                  <span class="text-muted">&mdash;</span>
+                <span class="text-muted">&mdash;</span>
                 {% elif row.last_rec_date %}
-                  <span class="badge {% if row.days_since_update and row.days_since_update > 30 %}bg-danger-subtle text-danger border border-danger-subtle{% else %}bg-light text-dark border{% endif %}"
-                        title="{% if row.days_since_update is not none %}{{ row.days_since_update }} giorni fa{% endif %}">
-                    {{ row.last_rec_date }}
-                  </span>
+                <span
+                  class="badge {% if row.days_since_update and row.days_since_update > 30 %}bg-danger-subtle text-danger border border-danger-subtle{% else %}bg-light text-dark border{% endif %}"
+                  title="{% if row.days_since_update is not none %}{{ row.days_since_update }} giorni fa{% endif %}">
+                  {{ row.last_rec_date }}
+                </span>
                 {% else %}
-                  <span class="badge bg-danger text-white">Mai</span>
+                <span class="badge bg-danger text-white">Mai</span>
                 {% endif %}
               </td>
               {% for cell in row.monthly_cells %}
-              <td class="text-end {% if not row.excluded_from_stats and cell.is_cumulative %}km-cell-cum{% endif %}" {% if not row.excluded_from_stats %}title="{{ cell.tooltip }}" data-bs-toggle="tooltip"{% endif %}>
+              <td class="text-end {% if not row.excluded_from_stats and cell.is_cumulative %}km-cell-cum{% endif %}" {%
+                if not row.excluded_from_stats %}title="{{ cell.tooltip }}" data-bs-toggle="tooltip" {% endif %}>
                 {% if row.excluded_from_stats %}
-                  <span class="text-muted">&mdash;</span>
+                <span class="text-muted">&mdash;</span>
                 {% elif cell.km is not none %}
-                  {% if cell.is_cumulative %}<i class="bi bi-layers-fill text-warning me-1" style="font-size: 0.68rem;"></i>{% endif %}{{ "{:,}".format(cell.km).replace(",", ".") }}
+                {% if cell.is_cumulative %}<i class="bi bi-layers-fill text-warning me-1"
+                  style="font-size: 0.68rem;"></i>{% endif %}{{ "{:,}".format(cell.km).replace(",", ".") }}
                 {% else %}
-                  <span class="text-muted">&mdash;</span>
+                <span class="text-muted">&mdash;</span>
                 {% endif %}
               </td>
               {% endfor %}
               <td class="text-end fw-bold bg-primary-subtle text-primary">
                 {% if row.excluded_from_stats %}
-                  <span class="text-muted fw-normal">&mdash;</span>
+                <span class="text-muted fw-normal">&mdash;</span>
                 {% elif row.totale_km is not none %}
-                  {{ "{:,}".format(row.totale_km).replace(",", ".") }}
+                {{ "{:,}".format(row.totale_km).replace(",", ".") }}
                 {% else %}
-                  <span class="text-muted fw-normal">N/D</span>
+                <span class="text-muted fw-normal">N/D</span>
                 {% endif %}
               </td>
               <td class="text-end fw-semibold text-secondary">
                 {% if row.excluded_from_stats %}
-                  <span class="text-muted fw-normal">&mdash;</span>
+                <span class="text-muted fw-normal">&mdash;</span>
                 {% elif row.media_mensile is not none %}
-                  {{ "{:,.1f}".format(row.media_mensile).replace(",", "X").replace(".", ",").replace("X", ".") }}
+                {{ "{:,.1f}".format(row.media_mensile).replace(",", "X").replace(".", ",").replace("X", ".") }}
                 {% else %}
-                  <span class="text-muted fw-normal">&mdash;</span>
+                <span class="text-muted fw-normal">&mdash;</span>
                 {% endif %}
               </td>
               <td class="text-center">
                 <div class="btn-group btn-group-sm">
                   <button type="button" class="btn btn-outline-primary py-0 px-2"
-                    title="Grafico andamento mensile {{ row.targa }}"
-                    data-targa="{{ row.targa }}"
+                    title="Grafico andamento mensile {{ row.targa }}" data-targa="{{ row.targa }}"
                     data-modello="{{ row.marca_nome }} {{ row.modello }}"
                     data-totale="{{ row.totale_km if row.totale_km is not none else 0 }}"
                     data-media="{{ row.media_mensile if row.media_mensile is not none else '' }}"
@@ -345,10 +379,12 @@
                     onclick="openVehicleChartModal(this)">
                     <i class="bi bi-bar-chart-line"></i>
                   </button>
-                  <a href="/admin/automezzi/registro-km/{{ row.automezzo_id }}" class="btn btn-outline-secondary py-0 px-2" title="Apri Registro Storico KM">
+                  <a href="/admin/automezzi/registro-km/{{ row.automezzo_id }}"
+                    class="btn btn-outline-secondary py-0 px-2" title="Apri Registro Storico KM">
                     <i class="bi bi-speedometer2"></i>
                   </a>
-                  <a href="/admin/automezzi/carte-carburante?q={{ row.targa | urlencode }}" class="btn btn-outline-danger py-0 px-2" title="Carte Carburante associate a {{ row.targa }}">
+                  <a href="/admin/automezzi/carte-carburante?q={{ row.targa | urlencode }}"
+                    class="btn btn-outline-danger py-0 px-2" title="Carte Carburante associate a {{ row.targa }}">
                     <i class="bi bi-credit-card-2-front"></i>
                   </a>
                 </div>
@@ -372,7 +408,8 @@
               {% for m_tot in monthly_totals %}
               <td class="text-end text-primary">{{ "{:,}".format(m_tot).replace(",", ".") }}</td>
               {% endfor %}
-              <td class="text-end bg-primary text-white">{{ "{:,}".format(stats.totale_km_periodo).replace(",", ".") }}</td>
+              <td class="text-end bg-primary text-white">{{ "{:,}".format(stats.totale_km_periodo).replace(",", ".") }}
+              </td>
               <td colspan="2"></td>
             </tr>
           </tfoot>
@@ -404,7 +441,7 @@
   </div>
 
   <script>
-    const MONTH_LABELS = {{ months_window | map(attribute='label') | list | tojson }};
+    const MONTH_LABELS = {{ months_window | map(attribute = 'label') | list | tojson }};
     const FLEET_MONTHLY_DATA = {{ monthly_totals | tojson }};
     let singleVehicleChartInst = null;
 
@@ -447,7 +484,7 @@
       const totale = parseInt(btn.getAttribute('data-totale') || '0', 10);
       const media = btn.getAttribute('data-media') || '';
       let monthly = [];
-      try { monthly = JSON.parse(btn.getAttribute('data-monthly') || '[]'); } catch (e) {}
+      try { monthly = JSON.parse(btn.getAttribute('data-monthly') || '[]'); } catch (e) { }
 
       document.getElementById('modalVehicleChartTitle').textContent = `${targa} — ${modello}`;
       document.getElementById('modalVehicleChartSubtitle').innerHTML =
