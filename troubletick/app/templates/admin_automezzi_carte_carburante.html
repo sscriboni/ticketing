@@ -316,7 +316,8 @@
                                     <button type="button"
                                             class="btn {{ 'btn-danger' if c.anomalie_count > 0 else 'btn-outline-primary' }}"
                                             title="Apri dettaglio cronologico rifornimenti e anomalie"
-                                            onclick='openCardDetail({{ c.pan_carta | tojson }})'>
+                                            data-pan="{{ c.pan_carta }}"
+                                            onclick="openCardDetail(this.dataset.pan)">
                                         <i class="bi bi-list-check me-1"></i>Dettaglio
                                     </button>
                                     <a href="/admin/automezzi/rifornimenti?pan_carta={{ c.pan_carta | urlencode }}"
@@ -327,7 +328,10 @@
                                     <button type="button"
                                             class="btn btn-outline-dark"
                                             title="Imposta Valida / Esclusa dai KM e Note"
-                                            onclick='openCardStatusModal({{ c.pan_carta | tojson }}, {{ 1 if c.escludi_km else 0 }}, {{ c.note | tojson }})'>
+                                            data-pan="{{ c.pan_carta }}"
+                                            data-escludi="{{ 1 if c.escludi_km else 0 }}"
+                                            data-note="{{ c.note }}"
+                                            onclick="openCardStatusModalFromBtn(this)">
                                         <i class="bi bi-sliders"></i>
                                     </button>
                                 </div>
@@ -353,7 +357,7 @@
     <div class="modal fade" id="cardStatusModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog">
             <div class="modal-content border-0 shadow">
-                <form method="POST" action="/admin/automezzi/carte-carburante/stato">
+                <form id="cardStatusForm" method="POST" action="/admin/automezzi/carte-carburante/stato" onsubmit="return submitCardStatusForm(event)">
                     <div class="modal-header bg-dark text-white">
                         <h5 class="modal-title fw-bold">
                             <i class="bi bi-credit-card-2-front me-2"></i>Configura Carta Carburante
@@ -361,6 +365,7 @@
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Chiudi"></button>
                     </div>
                     <div class="modal-body">
+                        <div id="statusModalAlert" class="alert d-none py-2 small mb-3"></div>
                         <input type="hidden" name="pan_carta" id="statusPanInput">
                         <div class="mb-3">
                             <label class="form-label small text-muted fw-semibold">Carta PAN</label>
@@ -383,7 +388,7 @@
                     </div>
                     <div class="modal-footer bg-light">
                         <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annulla</button>
-                        <button type="submit" class="btn btn-primary fw-bold">
+                        <button type="submit" id="statusSaveBtn" class="btn btn-primary fw-bold">
                             <i class="bi bi-check-lg me-1"></i>Salva Stato
                         </button>
                     </div>
@@ -457,13 +462,61 @@
         let currentDetailPan = "";
         let detailModified = false;
 
-        function openCardStatusModal(pan, escludiKm, note) {
+        function openCardStatusModalFromBtn(btn) {
+            const pan = btn.dataset.pan || "";
+            const escludiKm = btn.dataset.escludi === "1" ? 1 : 0;
+            const note = btn.dataset.note || "";
             document.getElementById("statusPanInput").value = pan;
             document.getElementById("statusPanDisplay").textContent = pan;
-            document.getElementById("statusEscludiSelect").value = String(escludiKm ? 1 : 0);
-            document.getElementById("statusNoteInput").value = note || "";
-            const modal = new bootstrap.Modal(document.getElementById("cardStatusModal"));
+            document.getElementById("statusEscludiSelect").value = String(escludiKm);
+            document.getElementById("statusNoteInput").value = note;
+            const alertEl = document.getElementById("statusModalAlert");
+            alertEl.className = "alert d-none py-2 small mb-3";
+            alertEl.textContent = "";
+            const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById("cardStatusModal"));
             modal.show();
+        }
+
+        async function submitCardStatusForm(ev) {
+            ev.preventDefault();
+            const form = document.getElementById("cardStatusForm");
+            const btn = document.getElementById("statusSaveBtn");
+            const alertEl = document.getElementById("statusModalAlert");
+            const fd = new FormData(form);
+
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Salvataggio...';
+            alertEl.className = "alert d-none py-2 small mb-3";
+
+            try {
+                const resp = await fetch("/admin/automezzi/carte-carburante/stato", {
+                    method: "POST",
+                    headers: {
+                        "Accept": "application/json",
+                        "X-Requested-With": "XMLHttpRequest"
+                    },
+                    body: fd
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok || !data.ok) {
+                    alertEl.className = "alert alert-danger py-2 small mb-3";
+                    alertEl.textContent = data.error || `Errore salvataggio (HTTP ${resp.status})`;
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>Salva Stato';
+                    return false;
+                }
+                const targetUrl = (window.getRelativeUrl ? window.getRelativeUrl("/admin/automezzi/carte-carburante") : "/admin/automezzi/carte-carburante")
+                    + "?updated_card=" + encodeURIComponent(data.pan_carta)
+                    + "&esclusa=" + (data.escludi_km ? "1" : "0");
+                window.location.href = targetUrl;
+                return false;
+            } catch (err) {
+                alertEl.className = "alert alert-danger py-2 small mb-3";
+                alertEl.textContent = "Errore di rete durante il salvataggio: " + (err && err.message ? err.message : err);
+                btn.disabled = false;
+                btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>Salva Stato';
+                return false;
+            }
         }
 
         async function openCardDetail(pan) {

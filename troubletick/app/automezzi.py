@@ -7491,16 +7491,28 @@ def pulisci_duplicati_rifornimenti(r: Request):
     return RedirectResponse(url=f"/admin/automezzi/rifornimenti?dedup_removed={removed_count}", status_code=303)
 
 
-def _ensure_carte_carburante_table(conn):
-    conn.execute(text("""
+_CARTE_CARBURANTE_READY = False
+
+
+def _ensure_carte_carburante_table(conn=None):
+    global _CARTE_CARBURANTE_READY
+    if _CARTE_CARBURANTE_READY:
+        return
+    ddl = text("""
         CREATE TABLE IF NOT EXISTS carte_carburante (
-            pan_carta VARCHAR(100) PRIMARY KEY,
+            pan_carta VARCHAR(191) PRIMARY KEY,
             escludi_km INTEGER DEFAULT 0,
             note TEXT,
             aggiornato_il TEXT,
             aggiornato_da INTEGER
         )
-    """))
+    """)
+    if conn is not None:
+        conn.execute(ddl)
+    else:
+        with engine.begin() as c:
+            c.execute(ddl)
+    _CARTE_CARBURANTE_READY = True
 
 
 def _get_excluded_fuel_cards(conn) -> set:
@@ -7514,37 +7526,61 @@ def _get_excluded_fuel_cards(conn) -> set:
         return set()
 
 
-def _rif_chrono_sort_key(row):
-    d_obj = _parse_km_date(row.get("data"))
-    d_iso = d_obj.isoformat() if d_obj else str(row.get("data") or "").strip()
-    o_str = str(row.get("ora") or "").strip()
+def _fast_iso_date(val) -> str:
+    """Converte rapidamente una data in YYYY-MM-DD senza strptime nei formati standard."""
+    if not val:
+        return ""
+    if isinstance(val, datetime.datetime):
+        return val.date().isoformat()
+    if isinstance(val, datetime.date):
+        return val.isoformat()
+    s = str(val).strip()
+    if len(s) >= 10:
+        s10 = s[:10]
+        if s10[4] == "-" and s10[7] == "-" and s10[:4].isdigit():
+            return s10
+        if (s10[2] == "/" and s10[5] == "/") or (s10[2] == "-" and s10[5] == "-"):
+            if s10[6:10].isdigit():
+                return f"{s10[6:10]}-{s10[3:5]}-{s10[0:2]}"
+    d_obj = _parse_km_date(s)
+    return d_obj.isoformat() if d_obj else s
+
+
+def _norm_ora(val) -> str:
+    o_str = str(val or "").strip()
     if len(o_str) == 4 and o_str[1] == ":":
-        o_str = "0" + o_str
-    elif len(o_str) == 7 and o_str[1] == ":":
-        o_str = "0" + o_str
-    return (d_iso, o_str, int(row.get("rifornimento_id") or 0))
+        return "0" + o_str
+    if len(o_str) == 7 and o_str[1] == ":":
+        return "0" + o_str
+    return o_str
 
 
-def _analyze_card_rifornimenti(rif_list):
+def _analyze_card_rifornimenti(rif_list, include_enriched=True):
     """
     Ordina cronologicamente i rifornimenti di una carta e verifica la sequenzialità stretta dei KM:
     confronta solo i km valorizzati (>= 10), ignorando 0/vuoti, e segnala anomalia quando km < prev_km.
     """
-    ordered = sorted(rif_list, key=_rif_chrono_sort_key)
+    # Pre-calcola (d_iso, o_norm, rif_id, row) una sola volta per evitare parsing ripetuti nel sort
+    prepared = []
+    for row in rif_list:
+        d_iso = _fast_iso_date(row.get("data"))
+        o_norm = _norm_ora(row.get("ora"))
+        rid = int(row.get("rifornimento_id") or 0)
+        prepared.append((d_iso, o_norm, rid, row))
+    prepared.sort(key=lambda x: (x[0], x[1], x[2]))
+
     prev_km = None
     prev_data = None
     anomalies = []
-    enriched = []
+    enriched = [] if include_enriched else None
     ultimo_km = 0
 
-    for row in ordered:
+    for d_iso, o_norm, rid, row in prepared:
+        raw_km = row.get("km")
         try:
-            km_val = int(row.get("km") or 0)
+            km_val = int(raw_km) if raw_km else 0
         except Exception:
             km_val = 0
-
-        d_obj = _parse_km_date(row.get("data"))
-        d_iso = d_obj.isoformat() if d_obj else str(row.get("data") or "").strip()
 
         is_anomalia = False
         delta_km = None
@@ -7559,7 +7595,7 @@ def _analyze_card_rifornimenti(rif_list):
                 anom_prev_km = prev_km
                 anom_prev_data = prev_data
                 anomalies.append({
-                    "rifornimento_id": row["rifornimento_id"],
+                    "rifornimento_id": rid,
                     "data": d_iso,
                     "ora": row.get("ora") or "",
                     "targa": row.get("targa") or "",
@@ -7571,26 +7607,29 @@ def _analyze_card_rifornimenti(rif_list):
             prev_km = km_val
             prev_data = d_iso
 
-        imp_val = float(row.get("imp_scontato") or row.get("imp_intero") or 0.0)
-        enriched.append({
-            "rifornimento_id": row["rifornimento_id"],
-            "pan_carta": (row.get("pan_carta") or "").strip(),
-            "data": d_iso,
-            "ora": row.get("ora") or "",
-            "targa": (row.get("targa") or "").strip().upper(),
-            "prodotto": row.get("prodotto") or "",
-            "km": km_val,
-            "volume": round(float(row.get("volume") or 0.0), 2),
-            "importo": round(imp_val, 2),
-            "citta": row.get("citta") or "",
-            "tipo_servizio": row.get("tipo_servizio") or "",
-            "is_anomalia": is_anomalia,
-            "prev_km": anom_prev_km,
-            "prev_data": anom_prev_data,
-            "delta_km": delta_km,
-        })
+        if include_enriched:
+            imp_val = float(row.get("imp_scontato") or row.get("imp_intero") or 0.0)
+            enriched.append({
+                "rifornimento_id": rid,
+                "pan_carta": (row.get("pan_carta") or "").strip(),
+                "data": d_iso,
+                "ora": row.get("ora") or "",
+                "targa": (row.get("targa") or "").strip().upper(),
+                "prodotto": row.get("prodotto") or "",
+                "km": km_val,
+                "volume": round(float(row.get("volume") or 0.0), 2),
+                "importo": round(imp_val, 2),
+                "citta": row.get("citta") or "",
+                "tipo_servizio": row.get("tipo_servizio") or "",
+                "is_anomalia": is_anomalia,
+                "prev_km": anom_prev_km,
+                "prev_data": anom_prev_data,
+                "delta_km": delta_km,
+            })
 
-    return enriched, anomalies, ultimo_km
+    prima_data = prepared[0][0] if prepared else ""
+    ultima_data = prepared[-1][0] if prepared else ""
+    return enriched, anomalies, ultimo_km, prima_data, ultima_data
 
 
 def _get_fleet_manager_targhe_scope(conn, user):
@@ -7629,8 +7668,9 @@ def list_carte_carburante(
     stato_km_str = (stato_km or "").strip().lower()
     tipo_servizio_str = (tipo_servizio or "").strip()
 
-    with engine.begin() as conn:
-        _ensure_carte_carburante_table(conn)
+    _ensure_carte_carburante_table()
+
+    with engine.connect() as conn:
         is_scoped, allowed_targhe = _get_fleet_manager_targhe_scope(conn, user)
 
         # Mappa automezzi -> dettagli (modello, reparto, id)
@@ -7658,21 +7698,44 @@ def list_carte_carburante(
             }
             for row in cfg_rows if row["pan_carta"]
         }
+        has_excluded_cards = any(v["escludi_km"] for v in card_cfg.values())
 
-        # Tutti i rifornimenti con pan_carta valorizzato
+        # Tutti i rifornimenti con pan_carta valorizzato (solo colonne necessarie)
         rif_rows = conn.execute(text("""
-            SELECT rifornimento_id, pan_carta, data, ora, prodotto, targa, km,
-                   volume, imp_scontato, imp_intero, citta, tipo_servizio
+            SELECT rifornimento_id, pan_carta, data, ora, targa, km,
+                   volume, imp_scontato, imp_intero, tipo_servizio
             FROM rifornimenti
             WHERE pan_carta IS NOT NULL AND TRIM(pan_carta) != ''
         """)).mappings().all()
 
-        # Conta quanti record in registro_km_automezzi risultano associati a carte carburante
-        km_reg_rows = conn.execute(text("""
-            SELECT automezzo_id, data_registrazione, km, note
-            FROM registro_km_automezzi
-            WHERE sorgente = 'Carta Carburante'
-        """)).mappings().all()
+        # Pre-indicizza registro_km_automezzi UNA SOLA VOLTA in O(M) solo se ci sono carte escluse
+        km_reg_ids_by_pan = {}
+        km_reg_ids_by_tuple = {}
+        if has_excluded_cards:
+            import re as _re
+            pan_re = _re.compile(r"CARTA PAN:\s*([^)\s]+)", _re.IGNORECASE)
+            km_reg_rows = conn.execute(text("""
+                SELECT registro_km_id, automezzo_id, data_registrazione, km, note
+                FROM registro_km_automezzi
+                WHERE sorgente = 'Carta Carburante'
+            """)).all()
+            for rkid, aid, dreg, km_v, note_v in km_reg_rows:
+                d_iso = _fast_iso_date(dreg)
+                tup = (aid, d_iso, int(km_v or 0))
+                s_t = km_reg_ids_by_tuple.get(tup)
+                if s_t is None:
+                    km_reg_ids_by_tuple[tup] = {rkid}
+                else:
+                    s_t.add(rkid)
+                if note_v:
+                    m = pan_re.search(str(note_v))
+                    if m:
+                        pk = m.group(1).strip().upper()
+                        s_p = km_reg_ids_by_pan.get(pk)
+                        if s_p is None:
+                            km_reg_ids_by_pan[pk] = {rkid}
+                        else:
+                            s_p.add(rkid)
 
     # Raggruppa rifornimenti per pan_carta (preservando il formato originale)
     by_pan = {}
@@ -7682,10 +7745,12 @@ def list_carte_carburante(
         if not pan_raw:
             continue
         pan_key = pan_raw.upper()
-        if pan_key not in by_pan:
-            by_pan[pan_key] = []
+        lst = by_pan.get(pan_key)
+        if lst is None:
+            by_pan[pan_key] = [row]
             pan_display[pan_key] = pan_raw
-        by_pan[pan_key].append(dict(row))
+        else:
+            lst.append(row)
 
     all_servizi_set = set()
     cards_all = []
@@ -7694,30 +7759,45 @@ def list_carte_carburante(
         # Se fleet_manager, verifica che almeno un rifornimento della carta riguardi un automezzo del proprio reparto
         if is_scoped:
             has_allowed = any(
-                (str(x.get("targa") or "").upper().replace(" ", "").replace("-", "") in allowed_targhe)
+                (str(x["targa"] or "").upper().replace(" ", "").replace("-", "") in allowed_targhe)
                 for x in rows
             )
             if not has_allowed:
                 continue
 
-        enriched, anomalies, ultimo_km = _analyze_card_rifornimenti(rows)
+        _, anomalies, ultimo_km, prima_data, ultima_data = _analyze_card_rifornimenti(rows, include_enriched=False)
 
-        # Targhe associate (in ordine di frequenza decrescente, poi più recente)
+        # Aggregazioni veloci in un unico passaggio
         targa_counts = {}
         targa_last_date = {}
         servizi_card = set()
         tot_litri = 0.0
         tot_spesa = 0.0
-        for item in enriched:
-            tot_litri += item["volume"]
-            tot_spesa += item["importo"]
-            if item["tipo_servizio"]:
-                servizi_card.add(item["tipo_servizio"])
-                all_servizi_set.add(item["tipo_servizio"])
-            t_norm = item["targa"].replace(" ", "").replace("-", "")
-            if t_norm:
-                targa_counts[t_norm] = targa_counts.get(t_norm, 0) + 1
-                targa_last_date[t_norm] = item["data"]
+        cfg_c = card_cfg.get(pan_key, {"escludi_km": False, "note": "", "aggiornato_il": ""})
+        is_excluded = cfg_c["escludi_km"]
+        matched_rk_ids = set(km_reg_ids_by_pan.get(pan_key, ())) if is_excluded else None
+
+        for x in rows:
+            tot_litri += float(x["volume"] or 0.0)
+            tot_spesa += float(x["imp_scontato"] or x["imp_intero"] or 0.0)
+            srv = x["tipo_servizio"]
+            if srv:
+                servizi_card.add(srv)
+                all_servizi_set.add(srv)
+            t_raw = x["targa"]
+            if t_raw:
+                t_norm = str(t_raw).upper().replace(" ", "").replace("-", "")
+                if t_norm:
+                    targa_counts[t_norm] = targa_counts.get(t_norm, 0) + 1
+                    d_iso = _fast_iso_date(x["data"])
+                    if d_iso > targa_last_date.get(t_norm, ""):
+                        targa_last_date[t_norm] = d_iso
+                    if is_excluded and x["km"] and int(x["km"] or 0) >= 10:
+                        car = automezzi_by_targa.get(t_norm)
+                        if car:
+                            hit = km_reg_ids_by_tuple.get((car["automezzo_id"], d_iso, int(x["km"])))
+                            if hit:
+                                matched_rk_ids.update(hit)
 
         sorted_targhe = sorted(
             targa_counts.keys(),
@@ -7737,27 +7817,8 @@ def list_carte_carburante(
                 "km_attuali": int(car["km_attuali"] or 0) if car else None,
             })
 
-        # Calcola quanti record KM nello storico appartengono a questa carta (per abilitare/mostrare badge pulizia)
-        rif_match_set = set()
-        for item in enriched:
-            t_norm = item["targa"].replace(" ", "").replace("-", "")
-            car = automezzi_by_targa.get(t_norm)
-            if car and item["km"] >= 10 and item["data"]:
-                rif_match_set.add((car["automezzo_id"], item["data"], item["km"]))
-
         pan_str = pan_display[pan_key]
-        pan_marker = f"CARTA PAN: {pan_key}"
-        km_storico_count = 0
-        for kr in km_reg_rows:
-            note_up = str(kr["note"] or "").upper()
-            d_obj = _parse_km_date(kr["data_registrazione"])
-            d_iso = d_obj.isoformat() if d_obj else str(kr["data_registrazione"] or "").strip()
-            if pan_marker in note_up or (kr["automezzo_id"], d_iso, int(kr["km"] or 0)) in rif_match_set:
-                km_storico_count += 1
-
-        cfg_c = card_cfg.get(pan_key, {"escludi_km": False, "note": "", "aggiornato_il": ""})
-        prima_data = enriched[0]["data"] if enriched else ""
-        ultima_data = enriched[-1]["data"] if enriched else ""
+        km_storico_count = len(matched_rk_ids) if matched_rk_ids is not None else 0
 
         cards_all.append({
             "pan_carta": pan_str,
@@ -7765,7 +7826,7 @@ def list_carte_carburante(
             "targhe_info": targhe_info,
             "targa_principale": targhe_info[0]["targa"] if targhe_info else "",
             "servizi": sorted(servizi_card),
-            "num_rifornimenti": len(enriched),
+            "num_rifornimenti": len(rows),
             "litri_totali": round(tot_litri, 2),
             "spesa_totale": round(tot_spesa, 2),
             "prima_data": prima_data,
@@ -7773,7 +7834,7 @@ def list_carte_carburante(
             "ultimo_km": ultimo_km,
             "anomalie_count": len(anomalies),
             "anomalie_preview": anomalies[:3],
-            "escludi_km": cfg_c["escludi_km"],
+            "escludi_km": is_excluded,
             "note": cfg_c["note"],
             "aggiornato_il": cfg_c["aggiornato_il"],
             "km_storico_count": km_storico_count,
@@ -7844,8 +7905,9 @@ def dettaglio_carta_carburante(r: Request, pan_carta: str = Query(...)):
     if not pan_clean:
         return JSONResponse({"error": "PAN carta mancante"}, status_code=400)
 
-    with engine.begin() as conn:
-        _ensure_carte_carburante_table(conn)
+    _ensure_carte_carburante_table()
+
+    with engine.connect() as conn:
         is_scoped, allowed_targhe = _get_fleet_manager_targhe_scope(conn, user)
 
         rif_rows = conn.execute(text("""
@@ -7868,8 +7930,7 @@ def dettaglio_carta_carburante(r: Request, pan_carta: str = Query(...)):
             {"pan": pan_clean},
         ).mappings().first()
 
-    enriched, anomalies, ultimo_km = _analyze_card_rifornimenti([dict(x) for x in rif_rows])
-    # Mostriamo dal più recente al più vecchio nella vista di controllo? No: in ordine cronologico crescente è immediato vedere la progressione KM e la regressione!
+    enriched, anomalies, ultimo_km, _, _ = _analyze_card_rifornimenti([dict(x) for x in rif_rows], include_enriched=True)
     return JSONResponse({
         "pan_carta": pan_clean,
         "escludi_km": bool(cfg_row["escludi_km"]) if cfg_row else False,
@@ -7883,52 +7944,80 @@ def dettaglio_carta_carburante(r: Request, pan_carta: str = Query(...)):
 @router.post("/admin/automezzi/carte-carburante/stato")
 def update_carta_carburante_stato(
     r: Request,
-    pan_carta: str = Form(...),
-    escludi_km: int = Form(0),
-    note: str = Form(""),
+    pan_carta: typing.Any = Form(...),
+    escludi_km: typing.Any = Form(0),
+    note: typing.Any = Form(""),
 ):
+    wants_json = (
+        "application/json" in (r.headers.get("accept") or "").lower()
+        or (r.headers.get("x-requested-with") or "").lower() == "xmlhttprequest"
+    )
+
     if "user" not in r.session:
+        if wants_json:
+            return JSONResponse({"ok": False, "error": "Sessione scaduta, effettua nuovamente il login."}, status_code=401)
         return RedirectResponse(url="/login", status_code=303)
     user = r.session.get("user")
     if user.get("ruolo") not in ("admin", "fleet_manager", "global_fleet_manager"):
+        if wants_json:
+            return JSONResponse({"ok": False, "error": "Permessi insufficienti."}, status_code=403)
         return RedirectResponse(url="/", status_code=303)
 
-    pan_clean = (pan_carta or "").strip()
+    pan_clean = str(getattr(pan_carta, "default", pan_carta) or "").strip()
     if not pan_clean:
+        if wants_json:
+            return JSONResponse({"ok": False, "error": "PAN carta mancante."}, status_code=400)
         return RedirectResponse(url="/admin/automezzi/carte-carburante", status_code=303)
 
-    escludi_flag = 1 if int(escludi_km or 0) else 0
-    note_clean = (note or "").strip()
+    raw_esc = getattr(escludi_km, "default", escludi_km)
+    escludi_flag = 1 if str(raw_esc or "0").strip().lower() in ("1", "true", "on", "yes", "si") else 0
+    note_clean = str(getattr(note, "default", note) or "").strip()
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    uid = user.get("id")
+    uid = user.get("id") or user.get("user_id")
 
-    with engine.begin() as conn:
-        _ensure_carte_carburante_table(conn)
-        is_scoped, allowed_targhe = _get_fleet_manager_targhe_scope(conn, user)
-        if is_scoped:
-            rif_targhe = conn.execute(
-                text("SELECT DISTINCT targa FROM rifornimenti WHERE UPPER(TRIM(pan_carta)) = UPPER(:pan)"),
+    try:
+        _ensure_carte_carburante_table()
+        with engine.begin() as conn:
+            is_scoped, allowed_targhe = _get_fleet_manager_targhe_scope(conn, user)
+            if is_scoped:
+                rif_targhe = conn.execute(
+                    text("SELECT DISTINCT targa FROM rifornimenti WHERE UPPER(TRIM(pan_carta)) = UPPER(:pan)"),
+                    {"pan": pan_clean},
+                ).all()
+                if not any(str(t[0] or "").upper().replace(" ", "").replace("-", "") in allowed_targhe for t in rif_targhe):
+                    if wants_json:
+                        return JSONResponse({"ok": False, "error": "Carta non associata al tuo reparto."}, status_code=403)
+                    return RedirectResponse(url="/admin/automezzi/carte-carburante?error=non_autorizzato", status_code=303)
+
+            existing = conn.execute(
+                text("SELECT pan_carta FROM carte_carburante WHERE UPPER(TRIM(pan_carta)) = UPPER(:pan)"),
                 {"pan": pan_clean},
-            ).all()
-            if not any(str(t[0] or "").upper().replace(" ", "").replace("-", "") in allowed_targhe for t in rif_targhe):
-                return RedirectResponse(url="/admin/automezzi/carte-carburante?error=non_autorizzato", status_code=303)
+            ).scalar()
 
-        existing = conn.execute(
-            text("SELECT pan_carta FROM carte_carburante WHERE UPPER(TRIM(pan_carta)) = UPPER(:pan)"),
-            {"pan": pan_clean},
-        ).scalar()
+            if existing:
+                conn.execute(text("""
+                    UPDATE carte_carburante
+                    SET escludi_km = :esc, note = :note, aggiornato_il = :ts, aggiornato_da = :uid
+                    WHERE pan_carta = :pan
+                """), {"esc": escludi_flag, "note": note_clean, "ts": now_str, "uid": uid, "pan": existing})
+            else:
+                conn.execute(text("""
+                    INSERT INTO carte_carburante (pan_carta, escludi_km, note, aggiornato_il, aggiornato_da)
+                    VALUES (:pan, :esc, :note, :ts, :uid)
+                """), {"pan": pan_clean, "esc": escludi_flag, "note": note_clean, "ts": now_str, "uid": uid})
+    except Exception as exc:
+        print(f"[CARTE CARBURANTE ERROR] Salvataggio stato carta '{pan_clean}': {exc}")
+        if wants_json:
+            return JSONResponse({"ok": False, "error": f"Errore database: {exc}"}, status_code=500)
+        return RedirectResponse(url=f"/admin/automezzi/carte-carburante?error={urllib.parse.quote(str(exc))}", status_code=303)
 
-        if existing:
-            conn.execute(text("""
-                UPDATE carte_carburante
-                SET escludi_km = :esc, note = :note, aggiornato_il = :ts, aggiornato_da = :uid
-                WHERE pan_carta = :pan
-            """), {"esc": escludi_flag, "note": note_clean, "ts": now_str, "uid": uid, "pan": existing})
-        else:
-            conn.execute(text("""
-                INSERT INTO carte_carburante (pan_carta, escludi_km, note, aggiornato_il, aggiornato_da)
-                VALUES (:pan, :esc, :note, :ts, :uid)
-            """), {"pan": pan_clean, "esc": escludi_flag, "note": note_clean, "ts": now_str, "uid": uid})
+    if wants_json:
+        return JSONResponse({
+            "ok": True,
+            "pan_carta": pan_clean,
+            "escludi_km": bool(escludi_flag),
+            "note": note_clean,
+        })
 
     return RedirectResponse(
         url=f"/admin/automezzi/carte-carburante?updated_card={urllib.parse.quote(pan_clean)}&esclusa={escludi_flag}",
@@ -7958,8 +8047,9 @@ def rimuovi_km_carta_carburante(
     removed_records = 0
     affected_vehicles = set()
 
+    _ensure_carte_carburante_table()
+
     with engine.begin() as conn:
-        _ensure_carte_carburante_table(conn)
         is_scoped, allowed_targhe = _get_fleet_manager_targhe_scope(conn, user)
 
         rif_rows = conn.execute(text("""
