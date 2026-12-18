@@ -1513,6 +1513,418 @@ def delete_registro_km_automezzo(registro_km_id: int, r: Request):
     return JSONResponse({"success": True})
 
 
+def _parse_km_date(d_val):
+    if not d_val:
+        return None
+    s = str(d_val).strip()[:10]
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.datetime.strptime(s, fmt).date()
+        except Exception:
+            continue
+    return None
+
+
+def _compute_vehicle_km_window(
+    km_attuali: int,
+    records: list,
+    months_window: list,
+    window_start: datetime.date,
+    window_end: datetime.date,
+    today: datetime.date,
+    stale_days: int = 30,
+) -> dict:
+    """
+    Calcola per un singolo automezzo i KM mensili (delta reale) sulla finestra di 12 mesi,
+    totale periodo, media mensile e flag di dati insufficienti / aggiornamento obsoleto (> 30 gg).
+    `records` è una lista di tuple (date_obj, km_int) ordinate per data crescente.
+    """
+    recs = sorted(records, key=lambda x: (x[0], x[1]))
+    flags = []
+
+    last_rec_date = recs[-1][0] if recs else None
+    days_since_update = (today - last_rec_date).days if last_rec_date else None
+    max_rec_km = max((r[1] for r in recs), default=0)
+
+    if (km_attuali or 0) <= 0 and max_rec_km <= 0:
+        flags.append({"code": "km_zero", "label": "KM = 0", "badge_class": "bg-danger text-white"})
+    elif len(recs) == 0:
+        flags.append({"code": "nessun_registro", "label": "Nessuna rilevazione", "badge_class": "bg-danger text-white"})
+    elif len(recs) == 1:
+        flags.append({"code": "singola_rilevazione", "label": "Una sola rilevazione", "badge_class": "bg-warning text-dark"})
+
+    if last_rec_date is not None and days_since_update is not None and days_since_update > stale_days:
+        flags.append({
+            "code": "obsoleto",
+            "label": f"Agg. {days_since_update} gg fa (> {stale_days}gg)",
+            "badge_class": "bg-danger-subtle text-danger border border-danger-subtle"
+        })
+
+    # Ultima rilevazione precedente alla finestra (baseline)
+    baseline = None
+    in_window_by_ym = {}
+    in_window_count = 0
+    for r_date, r_km in recs:
+        if r_date < window_start:
+            baseline = (r_date, r_km)
+        elif r_date <= window_end:
+            in_window_count += 1
+            ym = (r_date.year, r_date.month)
+            in_window_by_ym.setdefault(ym, []).append((r_date, r_km))
+
+    if in_window_count == 0:
+        flags.append({"code": "nessuna_nel_periodo", "label": "Nessun dato nel periodo", "badge_class": "bg-secondary text-white"})
+
+    monthly_cells = []
+    prev_km = baseline[1] if baseline else None
+    prev_date = baseline[0] if baseline else None
+    prev_idx = -1 if baseline else None
+
+    totale_km = 0
+    has_any_delta = False
+    first_ref_date = baseline[0] if baseline else None
+    last_win_date = None
+
+    for idx, m_info in enumerate(months_window):
+        ym = (m_info["year"], m_info["month"])
+        m_recs = in_window_by_ym.get(ym, [])
+        if not m_recs:
+            monthly_cells.append({
+                "km": None,
+                "is_cumulative": False,
+                "tooltip": "Nessuna rilevazione in questo mese",
+                "letture": 0,
+            })
+            continue
+
+        m_min_date, m_min_km = m_recs[0]
+        m_max_date, m_max_km = m_recs[-1]
+        last_win_date = m_max_date
+
+        if prev_km is None:
+            # Prima comparsa in assoluto nella finestra senza baseline precedente
+            first_ref_date = m_min_date
+            if len(m_recs) >= 2:
+                delta = max(0, m_max_km - m_min_km)
+                totale_km += delta
+                has_any_delta = True
+                monthly_cells.append({
+                    "km": delta,
+                    "is_cumulative": False,
+                    "tooltip": f"{len(m_recs)} rilevazioni nel mese ({m_min_km:,} → {m_max_km:,} km)".replace(",", "."),
+                    "letture": len(m_recs),
+                })
+            else:
+                monthly_cells.append({
+                    "km": None,
+                    "is_cumulative": False,
+                    "tooltip": f"Prima rilevazione ({m_max_km:,} km il {m_max_date.strftime('%d/%m/%Y')}): base per i mesi successivi".replace(",", "."),
+                    "letture": 1,
+                })
+        else:
+            delta = max(0, m_max_km - prev_km)
+            totale_km += delta
+            has_any_delta = True
+            spanned = (idx - prev_idx) if (prev_idx is not None and prev_idx >= 0) else 1
+            is_cum = spanned > 1
+            prev_date_str = prev_date.strftime("%d/%m/%Y") if prev_date else ""
+            if is_cum:
+                tt = f"Cumula {spanned} mesi (dal {prev_date_str}: {prev_km:,} → {m_max_km:,} km)".replace(",", ".")
+            else:
+                tt = f"Dal {prev_date_str} al {m_max_date.strftime('%d/%m/%Y')} ({prev_km:,} → {m_max_km:,} km)".replace(",", ".")
+            monthly_cells.append({
+                "km": delta,
+                "is_cumulative": is_cum,
+                "tooltip": tt,
+                "letture": len(m_recs),
+            })
+
+        prev_km = m_max_km
+        prev_date = m_max_date
+        prev_idx = idx
+
+    # Media mensile sul periodo effettivamente coperto tra prima e ultima lettura utile
+    media_mensile = None
+    if has_any_delta and first_ref_date and last_win_date:
+        days_span = max(1, (last_win_date - first_ref_date).days)
+        months_span = max(1.0, days_span / 30.4375)
+        media_mensile = round(totale_km / months_span, 1)
+
+    return {
+        "monthly_cells": monthly_cells,
+        "totale_km": totale_km if has_any_delta else None,
+        "media_mensile": media_mensile,
+        "last_rec_date": last_rec_date.strftime("%d/%m/%Y") if last_rec_date else None,
+        "last_rec_iso": last_rec_date.isoformat() if last_rec_date else None,
+        "days_since_update": days_since_update,
+        "tot_rilevazioni": len(recs),
+        "rilevazioni_nel_periodo": in_window_count,
+        "flags": flags,
+        "has_insufficient_data": len(flags) > 0,
+    }
+
+
+def _get_analisi_km_context(conn, user, periodo: str = None, reparto_id: str = None, sede_id: str = None, q: str = None, solo_anomalie: str = None):
+    import calendar
+    today = datetime.date.today()
+    months_short = {
+        1: "Gen", 2: "Feb", 3: "Mar", 4: "Apr", 5: "Mag", 6: "Giu",
+        7: "Lug", 8: "Ago", 9: "Set", 10: "Ott", 11: "Nov", 12: "Dic"
+    }
+
+    periodo_clean = (periodo or str(today.year)).strip().lower()
+    is_rolling = (periodo_clean == "rolling12")
+    selected_year = today.year
+    if not is_rolling:
+        try:
+            selected_year = int(periodo_clean)
+            if selected_year < 2000 or selected_year > 2100:
+                selected_year = today.year
+        except Exception:
+            selected_year = today.year
+        periodo_clean = str(selected_year)
+
+    months_window = []
+    if is_rolling:
+        # Ultimi 12 mesi incluso il mese corrente
+        start_total_m = (today.year * 12 + (today.month - 1)) - 11
+        for offset in range(12):
+            tot_m = start_total_m + offset
+            y = tot_m // 12
+            m = (tot_m % 12) + 1
+            months_window.append({
+                "year": y,
+                "month": m,
+                "label": f"{months_short[m]} {str(y)[2:]}"
+            })
+        window_start = datetime.date(months_window[0]["year"], months_window[0]["month"], 1)
+        last_y, last_m = months_window[-1]["year"], months_window[-1]["month"]
+        window_end = datetime.date(last_y, last_m, calendar.monthrange(last_y, last_m)[1])
+        periodo_label = f"Ultimi 12 mesi ({months_window[0]['label']} – {months_window[-1]['label']})"
+    else:
+        for m in range(1, 13):
+            months_window.append({
+                "year": selected_year,
+                "month": m,
+                "label": months_short[m]
+            })
+        window_start = datetime.date(selected_year, 1, 1)
+        window_end = datetime.date(selected_year, 12, 31)
+        periodo_label = f"Anno {selected_year} (Gen – Dic)"
+
+    # Anni disponibili nel selettore
+    available_years = sorted({today.year, today.year - 1, today.year - 2, selected_year}, reverse=True)
+    try:
+        min_d = conn.execute(text("SELECT MIN(data_registrazione) FROM registro_km_automezzi WHERE data_registrazione IS NOT NULL AND data_registrazione != ''")).scalar()
+        min_parsed = _parse_km_date(min_d)
+        if min_parsed and min_parsed.year < min(available_years):
+            available_years = list(range(today.year, max(2018, min_parsed.year) - 1, -1))
+    except Exception:
+        pass
+
+    role = user.get("ruolo")
+    is_fm = (role == "fleet_manager")
+    user_rep_id = None
+    if is_fm:
+        user_rep_id = conn.execute(text("SELECT reparto_id FROM users WHERE user_id = :uid"), {"uid": user.get("id")}).scalar()
+
+    where_clauses = ["1=1"]
+    params = {}
+    if is_fm:
+        if user_rep_id is not None:
+            where_clauses.append("a.reparto_assegnato_id = :fm_rep_id")
+            params["fm_rep_id"] = user_rep_id
+        else:
+            where_clauses.append("1=0")
+    else:
+        if reparto_id and str(reparto_id).isdigit():
+            where_clauses.append("a.reparto_assegnato_id = :f_rep_id")
+            params["f_rep_id"] = int(reparto_id)
+
+    if sede_id and str(sede_id).isdigit():
+        where_clauses.append("(a.sede_assegnata_id = :f_sede_id OR a.sede_attuale_id = :f_sede_id)")
+        params["f_sede_id"] = int(sede_id)
+
+    q_clean = (q or "").strip()
+    if q_clean:
+        where_clauses.append("(LOWER(a.targa) LIKE LOWER(:q) OR LOWER(m.nome) LIKE LOWER(:q) OR LOWER(a.modello) LIKE LOWER(:q) OR LOWER(COALESCE(r.nome, '')) LIKE LOWER(:q))")
+        params["q"] = f"%{q_clean}%"
+
+    vehicles_rows = conn.execute(text(f"""
+        SELECT a.automezzo_id, a.targa, a.modello, a.km_attuali, a.stato,
+               m.nome AS marca_nome,
+               r.nome AS reparto_nome,
+               COALESCE(s_att.nome, s_ass.nome, '') AS sede_nome
+        FROM automezzi a
+        JOIN marche_automezzi m ON a.marca_id = m.marca_id
+        LEFT JOIN reparti r ON a.reparto_assegnato_id = r.reparto_id
+        LEFT JOIN sedi s_ass ON a.sede_assegnata_id = s_ass.sede_id
+        LEFT JOIN sedi s_att ON a.sede_attuale_id = s_att.sede_id
+        WHERE {' AND '.join(where_clauses)}
+        ORDER BY COALESCE(r.nome, ''), a.targa
+    """), params).mappings().all()
+
+    # Carica tutte le registrazioni KM per i veicoli filtrati
+    reg_by_vehicle = {}
+    if vehicles_rows:
+        all_regs = conn.execute(text("""
+            SELECT automezzo_id, data_registrazione, km
+            FROM registro_km_automezzi
+            ORDER BY automezzo_id, data_registrazione ASC, registro_km_id ASC
+        """)).mappings().all()
+        for rr in all_regs:
+            d_obj = _parse_km_date(rr["data_registrazione"])
+            if d_obj is None:
+                continue
+            try:
+                km_v = int(rr["km"] or 0)
+            except Exception:
+                continue
+            reg_by_vehicle.setdefault(rr["automezzo_id"], []).append((d_obj, km_v))
+
+    only_anom = str(solo_anomalie or "").strip().lower() in ("1", "true", "on", "si")
+    rows_out = []
+    monthly_totals = [0] * 12
+    tot_km_flotta = 0
+    tot_anomalie = 0
+    tot_validi = 0
+
+    for v in vehicles_rows:
+        v_dict = dict(v)
+        recs = reg_by_vehicle.get(v["automezzo_id"], [])
+        calc = _compute_vehicle_km_window(
+            km_attuali=v["km_attuali"] or 0,
+            records=recs,
+            months_window=months_window,
+            window_start=window_start,
+            window_end=window_end,
+            today=today,
+            stale_days=30,
+        )
+        item = {**v_dict, **calc}
+        if item["has_insufficient_data"]:
+            tot_anomalie += 1
+        if only_anom and not item["has_insufficient_data"]:
+            continue
+
+        if item["totale_km"] is not None:
+            tot_km_flotta += item["totale_km"]
+            tot_validi += 1
+        for i, cell in enumerate(item["monthly_cells"]):
+            if cell["km"] is not None:
+                monthly_totals[i] += cell["km"]
+        rows_out.append(item)
+
+    reparti_opt = []
+    if not is_fm:
+        reparti_opt = [dict(x) for x in conn.execute(text("SELECT reparto_id, nome FROM reparti ORDER BY nome")).mappings().all()]
+    sedi_opt = [dict(x) for x in conn.execute(text("SELECT sede_id, nome FROM sedi ORDER BY nome")).mappings().all()]
+
+    return {
+        "months_window": months_window,
+        "monthly_totals": monthly_totals,
+        "rows": rows_out,
+        "periodo": periodo_clean,
+        "periodo_label": periodo_label,
+        "available_years": available_years,
+        "reparti_opt": reparti_opt,
+        "sedi_opt": sedi_opt,
+        "stats": {
+            "totale_veicoli": len(vehicles_rows),
+            "veicoli_mostrati": len(rows_out),
+            "totale_km_periodo": tot_km_flotta,
+            "media_km_veicolo": round(tot_km_flotta / tot_validi, 1) if tot_validi > 0 else 0,
+            "totale_anomalie": tot_anomalie,
+        },
+        "filters": {
+            "periodo": periodo_clean,
+            "reparto_id": str(reparto_id or ""),
+            "sede_id": str(sede_id or ""),
+            "q": q_clean,
+            "solo_anomalie": only_anom,
+        },
+    }
+
+
+@router.get("/admin/automezzi/analisi-km", response_class=HTMLResponse)
+def analisi_utilizzo_km(
+    r: Request,
+    periodo: str = Query(None),
+    reparto_id: str = Query(None),
+    sede_id: str = Query(None),
+    q: str = Query(None),
+    solo_anomalie: str = Query(None),
+):
+    if "user" not in r.session:
+        return RedirectResponse(url="/login", status_code=303)
+    user = r.session.get("user")
+    if user.get("ruolo") not in ("admin", "fleet_manager", "global_fleet_manager"):
+        return RedirectResponse(url="/", status_code=303)
+
+    with engine.connect() as conn:
+        ctx = _get_analisi_km_context(conn, user, periodo, reparto_id, sede_id, q, solo_anomalie)
+
+    return templates.TemplateResponse(r, "admin_automezzi_analisi_km.html", {
+        "request": r,
+        "cfg": CFG,
+        "user": user,
+        **ctx,
+    })
+
+
+@router.get("/admin/automezzi/analisi-km/esporta/csv")
+def export_analisi_utilizzo_km_csv(
+    r: Request,
+    periodo: str = Query(None),
+    reparto_id: str = Query(None),
+    sede_id: str = Query(None),
+    q: str = Query(None),
+    solo_anomalie: str = Query(None),
+):
+    if "user" not in r.session:
+        return RedirectResponse(url="/login", status_code=303)
+    user = r.session.get("user")
+    if user.get("ruolo") not in ("admin", "fleet_manager", "global_fleet_manager"):
+        return RedirectResponse(url="/", status_code=303)
+
+    with engine.connect() as conn:
+        ctx = _get_analisi_km_context(conn, user, periodo, reparto_id, sede_id, q, solo_anomalie)
+
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter=";")
+    header = ["Targa", "Marca", "Modello", "Struttura", "Sede", "KM Attuali", "Ultimo Aggiornamento", "Stato Dati"]
+    header += [m["label"] for m in ctx["months_window"]]
+    header += ["Totale KM Periodo", "Media KM/Mese"]
+    writer.writerow(header)
+
+    for row in ctx["rows"]:
+        anomalie_str = " | ".join(f["label"] for f in row["flags"]) if row["flags"] else "OK"
+        line = [
+            row["targa"],
+            row["marca_nome"],
+            row["modello"],
+            row["reparto_nome"] or "",
+            row["sede_nome"] or "",
+            row["km_attuali"] or 0,
+            row["last_rec_date"] or "Mai",
+            anomalie_str,
+        ]
+        line += [c["km"] if c["km"] is not None else "" for c in row["monthly_cells"]]
+        line += [
+            row["totale_km"] if row["totale_km"] is not None else "",
+            str(row["media_mensile"]).replace(".", ",") if row["media_mensile"] is not None else "",
+        ]
+        writer.writerow(line)
+
+    csv_bytes = ("\ufeff" + output.getvalue()).encode("utf-8")
+    filename = f"analisi_utilizzo_km_{ctx['periodo']}.csv"
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.post("/admin/automezzi/{automezzo_id}/importa-km-rifornimenti")
 def import_km_from_rifornimenti(automezzo_id: int, r: Request):
     if "user" not in r.session:
