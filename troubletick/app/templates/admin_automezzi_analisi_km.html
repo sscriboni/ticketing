@@ -286,10 +286,16 @@
                 {% endif %}
               </td>
               <td class="text-end fw-semibold">
-                {{ "{:,}".format(row.km_attuali or 0).replace(",", ".") }}
+                {% if row.excluded_from_stats %}
+                  <span class="text-muted fw-normal">&mdash;</span>
+                {% else %}
+                  {{ "{:,}".format(row.km_attuali or 0).replace(",", ".") }}
+                {% endif %}
               </td>
               <td class="text-center">
-                {% if row.last_rec_date %}
+                {% if row.excluded_from_stats %}
+                  <span class="text-muted">&mdash;</span>
+                {% elif row.last_rec_date %}
                   <span class="badge {% if row.days_since_update and row.days_since_update > 30 %}bg-danger-subtle text-danger border border-danger-subtle{% else %}bg-light text-dark border{% endif %}"
                         title="{% if row.days_since_update is not none %}{{ row.days_since_update }} giorni fa{% endif %}">
                     {{ row.last_rec_date }}
@@ -299,8 +305,10 @@
                 {% endif %}
               </td>
               {% for cell in row.monthly_cells %}
-              <td class="text-end {% if cell.is_cumulative %}km-cell-cum{% endif %}" title="{{ cell.tooltip }}" data-bs-toggle="tooltip">
-                {% if cell.km is not none %}
+              <td class="text-end {% if not row.excluded_from_stats and cell.is_cumulative %}km-cell-cum{% endif %}" {% if not row.excluded_from_stats %}title="{{ cell.tooltip }}" data-bs-toggle="tooltip"{% endif %}>
+                {% if row.excluded_from_stats %}
+                  <span class="text-muted">&mdash;</span>
+                {% elif cell.km is not none %}
                   {% if cell.is_cumulative %}<i class="bi bi-layers-fill text-warning me-1" style="font-size: 0.68rem;"></i>{% endif %}{{ "{:,}".format(cell.km).replace(",", ".") }}
                 {% else %}
                   <span class="text-muted">&mdash;</span>
@@ -308,14 +316,18 @@
               </td>
               {% endfor %}
               <td class="text-end fw-bold bg-primary-subtle text-primary">
-                {% if row.totale_km is not none %}
+                {% if row.excluded_from_stats %}
+                  <span class="text-muted fw-normal">&mdash;</span>
+                {% elif row.totale_km is not none %}
                   {{ "{:,}".format(row.totale_km).replace(",", ".") }}
                 {% else %}
                   <span class="text-muted fw-normal">N/D</span>
                 {% endif %}
               </td>
               <td class="text-end fw-semibold text-secondary">
-                {% if row.media_mensile is not none %}
+                {% if row.excluded_from_stats %}
+                  <span class="text-muted fw-normal">&mdash;</span>
+                {% elif row.media_mensile is not none %}
                   {{ "{:,.1f}".format(row.media_mensile).replace(",", "X").replace(".", ",").replace("X", ".") }}
                 {% else %}
                   <span class="text-muted fw-normal">&mdash;</span>

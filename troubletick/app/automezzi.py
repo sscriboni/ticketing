@@ -1960,21 +1960,22 @@ def export_analisi_utilizzo_km_csv(
     for row in ctx["rows"]:
         anomalie_str = " | ".join(f["label"] for f in row["flags"]) if row["flags"] else "OK"
         carta_esc_str = f"Sì ({row['excluded_card_pan']})" if row.get("has_excluded_card") else "No"
+        hide_km = bool(row.get("excluded_from_stats"))
         line = [
             row["targa"],
             row["marca_nome"],
             row["modello"],
             row["reparto_nome"] or "",
             row["sede_nome"] or "",
-            row["km_attuali"] or 0,
-            row["last_rec_date"] or "Mai",
+            "" if hide_km else (row["km_attuali"] or 0),
+            "" if hide_km else (row["last_rec_date"] or "Mai"),
             anomalie_str,
             carta_esc_str,
         ]
-        line += [c["km"] if c["km"] is not None else "" for c in row["monthly_cells"]]
+        line += ["" if hide_km else (c["km"] if c["km"] is not None else "") for c in row["monthly_cells"]]
         line += [
-            row["totale_km"] if row["totale_km"] is not None else "",
-            str(row["media_mensile"]).replace(".", ",") if row["media_mensile"] is not None else "",
+            "" if hide_km else (row["totale_km"] if row["totale_km"] is not None else ""),
+            "" if hide_km else (str(row["media_mensile"]).replace(".", ",") if row["media_mensile"] is not None else ""),
         ]
         writer.writerow(line)
 
