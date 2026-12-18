@@ -75,7 +75,7 @@
             <i class="bi bi-arrow-repeat me-1"></i> Sincronizza KM da Rifornimenti
           </button>
         </form>
-        <a href="/admin/automezzi/analisi-km/esporta/csv?periodo={{ filters.periodo }}&reparto_id={{ filters.reparto_id }}&sede_id={{ filters.sede_id }}&q={{ filters.q | urlencode }}&solo_anomalie={{ '1' if filters.solo_anomalie else '' }}"
+        <a href="/admin/automezzi/analisi-km/esporta/csv?periodo={{ filters.periodo }}&reparto_id={{ filters.reparto_id }}&sede_id={{ filters.sede_id }}&q={{ filters.q | urlencode }}&solo_anomalie={{ '1' if filters.solo_anomalie else '' }}&carte_disabilitate={{ filters.carte_disabilitate }}"
            class="btn btn-success btn-sm fw-bold">
           <i class="bi bi-file-earmark-spreadsheet me-1"></i> Esporta CSV
         </a>
@@ -100,10 +100,15 @@
           <div class="small text-muted fw-semibold text-uppercase">Automezzi Analizzati</div>
           <div class="fs-3 fw-bold text-dark mt-1">
             {{ stats.totale_veicoli }}
-            {% if filters.solo_anomalie %}
+            {% if filters.solo_anomalie or filters.carte_disabilitate == 'nascondi' %}
             <span class="fs-6 fw-normal text-muted">({{ stats.veicoli_mostrati }} filtrati)</span>
             {% endif %}
           </div>
+          {% if stats.totale_carte_escluse > 0 and filters.carte_disabilitate != 'includi' %}
+          <div class="small text-warning-emphasis mt-1">
+            <i class="bi bi-slash-circle me-1"></i>{{ stats.totale_carte_escluse }} esclusi da medie (carta disabilitata)
+          </div>
+          {% endif %}
         </div>
       </div>
       <div class="col-6 col-lg-3">
@@ -175,7 +180,16 @@
           <input type="text" name="q" value="{{ filters.q }}" class="form-control form-control-sm" placeholder="Targa, marca, modello...">
         </div>
 
-        <div class="col-12 col-md-6 col-lg-2 d-flex align-items-center pb-1">
+        <div class="col-12 col-md-3 col-lg-2">
+          <label class="form-label small fw-bold mb-1">Carte disabilitate</label>
+          <select name="carte_disabilitate" class="form-select form-select-sm" onchange="this.form.submit()">
+            <option value="escludi_medie" {% if filters.carte_disabilitate == 'escludi_medie' %}selected{% endif %}>Escludi dalle medie</option>
+            <option value="nascondi" {% if filters.carte_disabilitate == 'nascondi' %}selected{% endif %}>Nascondi dalla tabella</option>
+            <option value="includi" {% if filters.carte_disabilitate == 'includi' %}selected{% endif %}>Includi nei calcoli</option>
+          </select>
+        </div>
+
+        <div class="col-12 col-md-4 col-lg-2 d-flex align-items-center pb-1">
           <div class="form-check form-switch mb-0">
             <input class="form-check-input" type="checkbox" role="switch" id="chkSoloAnomalie" name="solo_anomalie" value="1"
               {% if filters.solo_anomalie %}checked{% endif %} onchange="this.form.submit()">
@@ -185,7 +199,7 @@
           </div>
         </div>
 
-        <div class="col-12 col-md-6 col-lg-2 d-flex gap-2 justify-content-lg-end">
+        <div class="col-12 col-md-5 col-lg-2 ms-auto d-flex gap-2 justify-content-lg-end">
           <button type="submit" class="btn btn-primary btn-sm fw-bold px-3">
             <i class="bi bi-funnel me-1"></i> Applica
           </button>
@@ -238,7 +252,7 @@
           </thead>
           <tbody>
             {% for row in rows %}
-            <tr class="{% if row.has_insufficient_data %}row-anomalia{% endif %}">
+            <tr class="{% if row.excluded_from_stats %}table-secondary opacity-75{% elif row.has_insufficient_data %}row-anomalia{% endif %}">
               <td class="sticky-vehicle-col ps-3 py-2">
                 <div class="d-flex align-items-center justify-content-between gap-1">
                   <span class="badge bg-dark text-warning font-monospace">{{ row.targa }}</span>
@@ -249,6 +263,19 @@
                 </div>
                 {% if row.sede_nome %}
                 <div class="text-muted" style="font-size: 0.72rem;"><i class="bi bi-geo-alt me-1"></i>{{ row.sede_nome }}</div>
+                {% endif %}
+                {% if row.excluded_from_stats %}
+                <div class="mt-1">
+                  <span class="badge bg-warning text-dark" style="font-size: 0.66rem;" title="Carta PAN: {{ row.excluded_card_pan }}">
+                    <i class="bi bi-slash-circle me-1"></i>Escluso da medie (Carta disabilitata)
+                  </span>
+                </div>
+                {% elif row.has_excluded_card %}
+                <div class="mt-1">
+                  <span class="badge bg-warning-subtle text-dark border border-warning" style="font-size: 0.66rem;" title="Carta PAN: {{ row.excluded_card_pan }}">
+                    <i class="bi bi-slash-circle me-1"></i>Carta disabilitata (incluso)
+                  </span>
+                </div>
                 {% endif %}
                 {% if row.flags %}
                 <div class="d-flex flex-wrap gap-1 mt-1">

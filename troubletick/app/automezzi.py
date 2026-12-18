@@ -1674,7 +1674,7 @@ def _compute_vehicle_km_window(
     }
 
 
-def _get_analisi_km_context(conn, user, periodo: str = None, reparto_id: str = None, sede_id: str = None, q: str = None, solo_anomalie: str = None):
+def _get_analisi_km_context(conn, user, periodo: str = None, reparto_id: str = None, sede_id: str = None, q: str = None, solo_anomalie: str = None, carte_disabilitate: str = None):
     import calendar
     today = datetime.date.today()
     months_short = {
@@ -1792,15 +1792,50 @@ def _get_analisi_km_context(conn, user, periodo: str = None, reparto_id: str = N
                 continue
             reg_by_vehicle.setdefault(rr["automezzo_id"], []).append((d_obj, km_v))
 
+    # Identifica i veicoli la cui carta carburante più recente è esclusa dalla registrazione KM
+    excluded_cards = _get_excluded_fuel_cards(conn)
+    excluded_vehicle_cards = {}  # targa_norm -> pan_carta display
+    if excluded_cards and vehicles_rows:
+        rif_card_rows = conn.execute(text("""
+            SELECT targa, pan_carta, data, ora, rifornimento_id
+            FROM rifornimenti
+            WHERE pan_carta IS NOT NULL AND TRIM(pan_carta) != ''
+              AND targa IS NOT NULL AND TRIM(targa) != ''
+        """)).all()
+        latest_card_by_targa = {}
+        for t_raw, p_raw, d_raw, o_raw, rid in rif_card_rows:
+            t_norm = str(t_raw).upper().replace(" ", "").replace("-", "")
+            p_str = str(p_raw).strip()
+            if not t_norm or not p_str:
+                continue
+            sort_k = (_fast_iso_date(d_raw), _norm_ora(o_raw), int(rid or 0))
+            prev = latest_card_by_targa.get(t_norm)
+            if prev is None or sort_k > prev[0]:
+                latest_card_by_targa[t_norm] = (sort_k, p_str, p_str.upper())
+        for t_norm, (_, p_str, p_key) in latest_card_by_targa.items():
+            if p_key in excluded_cards:
+                excluded_vehicle_cards[t_norm] = p_str
+
+    carte_mode = (carte_disabilitate or "escludi_medie").strip().lower()
+    if carte_mode not in ("escludi_medie", "nascondi", "includi"):
+        carte_mode = "escludi_medie"
+
     only_anom = str(solo_anomalie or "").strip().lower() in ("1", "true", "on", "si")
     rows_out = []
     monthly_totals = [0] * 12
     tot_km_flotta = 0
     tot_anomalie = 0
     tot_validi = 0
+    tot_carte_escluse = 0
 
     for v in vehicles_rows:
         v_dict = dict(v)
+        t_norm = (v["targa"] or "").upper().replace(" ", "").replace("-", "")
+        is_card_excluded = t_norm in excluded_vehicle_cards
+        excluded_from_stats = is_card_excluded and (carte_mode in ("escludi_medie", "nascondi"))
+        if is_card_excluded:
+            tot_carte_escluse += 1
+
         recs = reg_by_vehicle.get(v["automezzo_id"], [])
         calc = _compute_vehicle_km_window(
             km_attuali=v["km_attuali"] or 0,
@@ -1811,18 +1846,28 @@ def _get_analisi_km_context(conn, user, periodo: str = None, reparto_id: str = N
             today=today,
             stale_days=30,
         )
-        item = {**v_dict, **calc}
-        if item["has_insufficient_data"]:
+        item = {
+            **v_dict,
+            **calc,
+            "has_excluded_card": is_card_excluded,
+            "excluded_card_pan": excluded_vehicle_cards.get(t_norm, ""),
+            "excluded_from_stats": excluded_from_stats,
+        }
+        if not excluded_from_stats and item["has_insufficient_data"]:
             tot_anomalie += 1
-        if only_anom and not item["has_insufficient_data"]:
+
+        if carte_mode == "nascondi" and is_card_excluded:
+            continue
+        if only_anom and (not item["has_insufficient_data"] or excluded_from_stats):
             continue
 
-        if item["totale_km"] is not None:
-            tot_km_flotta += item["totale_km"]
-            tot_validi += 1
-        for i, cell in enumerate(item["monthly_cells"]):
-            if cell["km"] is not None:
-                monthly_totals[i] += cell["km"]
+        if not excluded_from_stats:
+            if item["totale_km"] is not None:
+                tot_km_flotta += item["totale_km"]
+                tot_validi += 1
+            for i, cell in enumerate(item["monthly_cells"]):
+                if cell["km"] is not None:
+                    monthly_totals[i] += cell["km"]
         rows_out.append(item)
 
     reparti_opt = []
@@ -1845,6 +1890,8 @@ def _get_analisi_km_context(conn, user, periodo: str = None, reparto_id: str = N
             "totale_km_periodo": tot_km_flotta,
             "media_km_veicolo": round(tot_km_flotta / tot_validi, 1) if tot_validi > 0 else 0,
             "totale_anomalie": tot_anomalie,
+            "totale_carte_escluse": tot_carte_escluse,
+            "veicoli_in_media": tot_validi,
         },
         "filters": {
             "periodo": periodo_clean,
@@ -1852,6 +1899,7 @@ def _get_analisi_km_context(conn, user, periodo: str = None, reparto_id: str = N
             "sede_id": str(sede_id or ""),
             "q": q_clean,
             "solo_anomalie": only_anom,
+            "carte_disabilitate": carte_mode,
         },
     }
 
@@ -1864,6 +1912,7 @@ def analisi_utilizzo_km(
     sede_id: str = Query(None),
     q: str = Query(None),
     solo_anomalie: str = Query(None),
+    carte_disabilitate: str = Query(None),
 ):
     if "user" not in r.session:
         return RedirectResponse(url="/login", status_code=303)
@@ -1872,7 +1921,7 @@ def analisi_utilizzo_km(
         return RedirectResponse(url="/", status_code=303)
 
     with engine.connect() as conn:
-        ctx = _get_analisi_km_context(conn, user, periodo, reparto_id, sede_id, q, solo_anomalie)
+        ctx = _get_analisi_km_context(conn, user, periodo, reparto_id, sede_id, q, solo_anomalie, carte_disabilitate)
 
     return templates.TemplateResponse(r, "admin_automezzi_analisi_km.html", {
         "request": r,
@@ -1890,6 +1939,7 @@ def export_analisi_utilizzo_km_csv(
     sede_id: str = Query(None),
     q: str = Query(None),
     solo_anomalie: str = Query(None),
+    carte_disabilitate: str = Query(None),
 ):
     if "user" not in r.session:
         return RedirectResponse(url="/login", status_code=303)
@@ -1898,17 +1948,18 @@ def export_analisi_utilizzo_km_csv(
         return RedirectResponse(url="/", status_code=303)
 
     with engine.connect() as conn:
-        ctx = _get_analisi_km_context(conn, user, periodo, reparto_id, sede_id, q, solo_anomalie)
+        ctx = _get_analisi_km_context(conn, user, periodo, reparto_id, sede_id, q, solo_anomalie, carte_disabilitate)
 
     output = io.StringIO()
     writer = csv.writer(output, delimiter=";")
-    header = ["Targa", "Marca", "Modello", "Struttura", "Sede", "KM Attuali", "Ultimo Aggiornamento", "Stato Dati"]
+    header = ["Targa", "Marca", "Modello", "Struttura", "Sede", "KM Attuali", "Ultimo Aggiornamento", "Stato Dati", "Carta KM Esclusa"]
     header += [m["label"] for m in ctx["months_window"]]
     header += ["Totale KM Periodo", "Media KM/Mese"]
     writer.writerow(header)
 
     for row in ctx["rows"]:
         anomalie_str = " | ".join(f["label"] for f in row["flags"]) if row["flags"] else "OK"
+        carta_esc_str = f"Sì ({row['excluded_card_pan']})" if row.get("has_excluded_card") else "No"
         line = [
             row["targa"],
             row["marca_nome"],
@@ -1918,6 +1969,7 @@ def export_analisi_utilizzo_km_csv(
             row["km_attuali"] or 0,
             row["last_rec_date"] or "Mai",
             anomalie_str,
+            carta_esc_str,
         ]
         line += [c["km"] if c["km"] is not None else "" for c in row["monthly_cells"]]
         line += [
