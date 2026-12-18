@@ -7705,6 +7705,7 @@ def _get_fleet_manager_targhe_scope(conn, user):
 def list_carte_carburante(
     r: Request,
     q: str = Query(None),
+    reparto_id: str = Query(None),
     stato_anomalie: str = Query(None),
     stato_km: str = Query(None),
     tipo_servizio: str = Query(None),
@@ -7716,6 +7717,7 @@ def list_carte_carburante(
         return RedirectResponse(url="/", status_code=303)
 
     q_str = (q or "").strip()
+    reparto_id_str = (reparto_id or "").strip()
     stato_anomalie_str = (stato_anomalie or "").strip().lower()
     stato_km_str = (stato_km or "").strip().lower()
     tipo_servizio_str = (tipo_servizio or "").strip()
@@ -7737,6 +7739,12 @@ def list_carte_carburante(
             tn = (a["targa"] or "").upper().replace(" ", "").replace("-", "")
             if tn:
                 automezzi_by_targa[tn] = dict(a)
+
+        opt_reparti = []
+        if not is_scoped:
+            opt_reparti = [
+                dict(x) for x in conn.execute(text("SELECT reparto_id, nome FROM reparti ORDER BY nome")).mappings().all()
+            ]
 
         # Configurazioni carte salvate
         cfg_rows = conn.execute(text(
@@ -7857,17 +7865,28 @@ def list_carte_carburante(
             reverse=True,
         )
         targhe_info = []
+        reparti_list = []
+        reparto_ids = set()
+        seen_rep_names = set()
         for t_norm in sorted_targhe:
             car = automezzi_by_targa.get(t_norm)
+            rep_id = car["reparto_assegnato_id"] if car else None
+            rep_nome = (car["reparto_nome"] or "").strip() if car else ""
             targhe_info.append({
                 "targa": car["targa"] if car else t_norm,
                 "targa_norm": t_norm,
                 "count": targa_counts[t_norm],
                 "automezzo_id": car["automezzo_id"] if car else None,
                 "modello": car["modello"] if car else "",
-                "reparto_nome": car["reparto_nome"] if car else "",
+                "reparto_id": rep_id,
+                "reparto_nome": rep_nome,
                 "km_attuali": int(car["km_attuali"] or 0) if car else None,
             })
+            if rep_nome and rep_nome not in seen_rep_names:
+                seen_rep_names.add(rep_nome)
+                reparti_list.append({"id": rep_id, "nome": rep_nome})
+            if rep_id is not None:
+                reparto_ids.add(int(rep_id))
 
         pan_str = pan_display[pan_key]
         km_storico_count = len(matched_rk_ids) if matched_rk_ids is not None else 0
@@ -7877,6 +7896,8 @@ def list_carte_carburante(
             "pan_key": pan_key,
             "targhe_info": targhe_info,
             "targa_principale": targhe_info[0]["targa"] if targhe_info else "",
+            "reparti_list": reparti_list,
+            "reparto_ids": reparto_ids,
             "servizi": sorted(servizi_card),
             "num_rifornimenti": len(rows),
             "litri_totali": round(tot_litri, 2),
@@ -7917,6 +7938,13 @@ def list_carte_carburante(
             ]).lower()
             if q_low not in haystack:
                 continue
+        if not is_scoped and reparto_id_str:
+            if reparto_id_str == "none":
+                if c["reparti_list"]:
+                    continue
+            elif reparto_id_str.isdigit():
+                if int(reparto_id_str) not in c["reparto_ids"]:
+                    continue
         if stato_anomalie_str == "anomalie" and c["anomalie_count"] == 0:
             continue
         if stato_anomalie_str == "ok" and c["anomalie_count"] > 0:
@@ -7936,8 +7964,10 @@ def list_carte_carburante(
         "cards": cards_filtered,
         "kpi": kpi,
         "opt_servizi": sorted(all_servizi_set),
+        "opt_reparti": opt_reparti,
         "filters": {
             "q": q_str,
+            "reparto_id": reparto_id_str,
             "stato_anomalie": stato_anomalie_str,
             "stato_km": stato_km_str,
             "tipo_servizio": tipo_servizio_str,
