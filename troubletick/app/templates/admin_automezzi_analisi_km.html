@@ -70,6 +70,11 @@
         </p>
       </div>
       <div class="d-flex flex-wrap gap-2">
+        <form method="post" action="/admin/automezzi/rifornimenti/sincronizza-km" class="d-inline" onsubmit="return confirm('Sincronizzare il Registro Storico KM e i contachilometri da tutti i rifornimenti già importati?')">
+          <button type="submit" class="btn btn-outline-primary btn-sm fw-bold" title="Popola lo storico KM e aggiorna i contachilometri da tutti i rifornimenti già presenti">
+            <i class="bi bi-arrow-repeat me-1"></i> Sincronizza KM da Rifornimenti
+          </button>
+        </form>
         <a href="/admin/automezzi/analisi-km/esporta/csv?periodo={{ filters.periodo }}&reparto_id={{ filters.reparto_id }}&sede_id={{ filters.sede_id }}&q={{ filters.q | urlencode }}&solo_anomalie={{ '1' if filters.solo_anomalie else '' }}"
            class="btn btn-success btn-sm fw-bold">
           <i class="bi bi-file-earmark-spreadsheet me-1"></i> Esporta CSV
@@ -79,6 +84,14 @@
         </a>
       </div>
     </div>
+
+    {% if request.query_params.get('sync_km_records') is not none %}
+    <div class="alert alert-success alert-dismissible fade show shadow-sm border-start border-success border-4 mb-4" role="alert">
+      <i class="bi bi-speedometer2 me-2"></i>
+      <strong>Sincronizzazione KM completata:</strong> aggiunte <strong>{{ request.query_params.get('sync_km_records') }}</strong> nuove rilevazioni nel Registro Storico KM e aggiornato il contachilometri di <strong>{{ request.query_params.get('sync_km_vehicles') }}</strong> autoveicoli.
+      <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Chiudi"></button>
+    </div>
+    {% endif %}
 
     <!-- KPI Riassuntivi -->
     <div class="row g-3 mb-4">

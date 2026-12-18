@@ -150,6 +150,16 @@
             <i class="bi bi-check-circle-fill me-2"></i> Rifornimento modificato con successo.
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
+        {% elif request.query_params.get('sync_km_records') is not none %}
+        <div class="alert alert-success alert-dismissible fade show shadow-sm border-0 rounded-3 mb-4" role="alert">
+            <i class="bi bi-speedometer2 me-2"></i> <strong>Sincronizzazione KM completata:</strong> aggiunte <strong>{{ request.query_params.get('sync_km_records') }}</strong> nuove rilevazioni nel Registro Storico KM e aggiornato il contachilometri di <strong>{{ request.query_params.get('sync_km_vehicles') }}</strong> autoveicoli.
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+        {% elif request.query_params.get('dedup_removed') is not none %}
+        <div class="alert alert-info alert-dismissible fade show shadow-sm border-0 rounded-3 mb-4" role="alert">
+            <i class="bi bi-stars me-2"></i> <strong>Pulizia duplicati completata:</strong> rimossi <strong>{{ request.query_params.get('dedup_removed') }}</strong> rifornimenti duplicati/triplicati dalla tabella (mantenendo una sola copia originale per ciascun rifornimento).
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
         {% endif %}
 
         <!-- Header -->
@@ -161,14 +171,24 @@
                 </span>
             </div>
             {% if user.ruolo in ('admin', 'fleet_manager', 'global_fleet_manager') %}
-            <div class="d-flex gap-2">
+            <div class="d-flex flex-wrap gap-2">
+                <form method="post" action="/admin/automezzi/rifornimenti/sincronizza-km" class="d-inline" onsubmit="return confirm('Sincronizzare il Registro Storico KM e i contachilometri degli automezzi da tutti i rifornimenti già importati?')">
+                    <button type="submit" class="btn btn-outline-info text-dark px-3 py-2 fw-semibold" title="Recupera nello storico KM e aggiorna i contachilometri da tutti i rifornimenti già importati">
+                        <i class="bi bi-arrow-repeat me-1"></i> Sincronizza KM
+                    </button>
+                </form>
+                <form method="post" action="/admin/automezzi/rifornimenti/pulisci-duplicati" class="d-inline" onsubmit="return confirm('Eliminare tutti i rifornimenti duplicati o triplicati dalla tabella? Verrà mantenuto il record originale per ogni rifornimento (stessa targa, data, ora, litri, importo e km).')">
+                    <button type="submit" class="btn btn-outline-secondary px-3 py-2 fw-semibold" title="Rimuove rifornimenti duplicati o triplicati mantenendo l'originale">
+                        <i class="bi bi-funnel-fill me-1"></i> Pulisci Duplicati
+                    </button>
+                </form>
                 <button class="btn btn-outline-primary px-3 py-2 fw-semibold" data-bs-toggle="modal" data-bs-target="#importRifornimentiModal">
                     <i class="bi bi-file-earmark-arrow-up me-1"></i> Importa Q8 (CSV)
                 </button>
                 <button class="btn btn-outline-warning text-dark px-3 py-2 fw-semibold" data-bs-toggle="modal" data-bs-target="#importSogediModal">
                     <i class="bi bi-file-earmark-arrow-up me-1"></i> Importa Sogedi (CSV)
                 </button>
-                <a href="/admin/automezzi/rifornimenti/esporta/csv?q={{ filters.q }}&targa={{ filters.targa }}&prodotto={{ filters.prodotto }}&pan_carta={{ filters.pan_carta }}&citta={{ filters.citta }}&data_dal={{ filters.data_dal }}&data_al={{ filters.data_al }}" class="btn btn-outline-success px-3 py-2 fw-semibold" title="Esporta dati filtrati in CSV">
+                <a href="/admin/automezzi/rifornimenti/esporta/csv?q={{ filters.q }}&targa={{ filters.targa }}&prodotto={{ filters.prodotto }}&pan_carta={{ filters.pan_carta }}&citta={{ filters.citta }}&tipo_servizio={{ filters.tipo_servizio }}&data_dal={{ filters.data_dal }}&data_al={{ filters.data_al }}" class="btn btn-outline-success px-3 py-2 fw-semibold" title="Esporta dati filtrati in CSV">
                     <i class="bi bi-file-earmark-excel me-1"></i> Esporta CSV
                 </a>
                 <button class="btn btn-danger px-4 py-2 fw-semibold" data-bs-toggle="modal" data-bs-target="#addRifornimentoModal">
@@ -290,6 +310,15 @@
                         </select>
                     </div>
                     <div class="col-md-2">
+                        <label class="form-label text-muted small fw-semibold mb-1">Servizio</label>
+                        <select name="tipo_servizio" class="form-select form-select-sm">
+                            <option value="">Tutti i servizi</option>
+                            {% for s in opt_servizi %}
+                            <option value="{{ s }}" {% if filters.tipo_servizio == s %}selected{% endif %}>{{ s }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-2">
                         <label class="form-label text-muted small fw-semibold mb-1">Carta PAN</label>
                         <select name="pan_carta" class="form-select form-select-sm">
                             <option value="">Tutte le carte</option>
@@ -298,15 +327,15 @@
                             {% endfor %}
                         </select>
                     </div>
-                    <div class="col-md-1">
+                    <div class="col-md-2">
                         <label class="form-label text-muted small fw-semibold mb-1">Data Dal</label>
                         <input type="date" name="data_dal" class="form-control form-control-sm" value="{{ filters.data_dal }}">
                     </div>
-                    <div class="col-md-1">
+                    <div class="col-md-2">
                         <label class="form-label text-muted small fw-semibold mb-1">Data Al</label>
                         <input type="date" name="data_al" class="form-control form-control-sm" value="{{ filters.data_al }}">
                     </div>
-                    <div class="col-md-2 d-flex gap-2">
+                    <div class="col-md-2 ms-auto d-flex gap-2">
                         <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">
                             <i class="bi bi-funnel me-1"></i> Filtra
                         </button>

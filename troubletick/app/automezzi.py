@@ -6203,6 +6203,7 @@ def list_rifornimenti(
     prodotto: str = Query(None),
     pan_carta: str = Query(None),
     citta: str = Query(None),
+    tipo_servizio: str = Query(None),
     data_dal: str = Query(None),
     data_al: str = Query(None)
 ):
@@ -6239,6 +6240,7 @@ def list_rifornimenti(
         prodotto_str = str(prodotto).strip() if prodotto and isinstance(prodotto, str) and str(prodotto).strip() else None
         pan_carta_str = str(pan_carta).strip() if pan_carta and isinstance(pan_carta, str) and str(pan_carta).strip() else None
         citta_str = str(citta).strip() if citta and isinstance(citta, str) and str(citta).strip() else None
+        tipo_servizio_str = str(tipo_servizio).strip() if tipo_servizio and isinstance(tipo_servizio, str) and str(tipo_servizio).strip() else None
         data_dal_str = str(data_dal).strip() if data_dal and isinstance(data_dal, str) and str(data_dal).strip() else None
         data_al_str = str(data_al).strip() if data_al and isinstance(data_al, str) and str(data_al).strip() else None
 
@@ -6250,7 +6252,7 @@ def list_rifornimenti(
                 where_clauses.append("1=0")
 
         if q_str:
-            where_clauses.append("(LOWER(r.targa) LIKE LOWER(:q) OR LOWER(r.prodotto) LIKE LOWER(:q) OR LOWER(r.cod_impianto) LIKE LOWER(:q) OR LOWER(r.citta) LIKE LOWER(:q) OR LOWER(r.pan_carta) LIKE LOWER(:q))")
+            where_clauses.append("(LOWER(r.targa) LIKE LOWER(:q) OR LOWER(r.prodotto) LIKE LOWER(:q) OR LOWER(r.cod_impianto) LIKE LOWER(:q) OR LOWER(r.citta) LIKE LOWER(:q) OR LOWER(r.pan_carta) LIKE LOWER(:q) OR LOWER(r.tipo_servizio) LIKE LOWER(:q))")
             params["q"] = f"%{q_str}%"
         if targa_str:
             where_clauses.append("r.targa = :targa")
@@ -6264,6 +6266,9 @@ def list_rifornimenti(
         if citta_str:
             where_clauses.append("r.citta = :citta")
             params["citta"] = citta_str
+        if tipo_servizio_str:
+            where_clauses.append("r.tipo_servizio = :tipo_servizio")
+            params["tipo_servizio"] = tipo_servizio_str
         if data_dal_str:
             where_clauses.append("r.data >= :data_dal")
             params["data_dal"] = data_dal_str
@@ -6348,6 +6353,7 @@ def list_rifornimenti(
         opt_prodotti = [row[0] for row in conn.execute(text(f"SELECT DISTINCT prodotto FROM rifornimenti WHERE prodotto IS NOT NULL AND prodotto != '' {rif_rep_and} ORDER BY prodotto"), opt_params).all()]
         opt_carte = [row[0] for row in conn.execute(text(f"SELECT DISTINCT pan_carta FROM rifornimenti WHERE pan_carta IS NOT NULL AND pan_carta != '' {rif_rep_and} ORDER BY pan_carta"), opt_params).all()]
         opt_citta = [row[0] for row in conn.execute(text(f"SELECT DISTINCT citta FROM rifornimenti WHERE citta IS NOT NULL AND citta != '' {rif_rep_and} ORDER BY citta"), opt_params).all()]
+        opt_servizi = [row[0] for row in conn.execute(text(f"SELECT DISTINCT tipo_servizio FROM rifornimenti WHERE tipo_servizio IS NOT NULL AND tipo_servizio != '' {rif_rep_and} ORDER BY tipo_servizio"), opt_params).all()]
         automezzi_list = conn.execute(text(f"SELECT automezzo_id, targa, modello FROM automezzi {auto_rep_where} ORDER BY targa"), opt_params).mappings().all()
 
     # Pagination calculation
@@ -6374,6 +6380,7 @@ def list_rifornimenti(
         if prodotto_str: params_dict["prodotto"] = prodotto_str
         if pan_carta_str: params_dict["pan_carta"] = pan_carta_str
         if citta_str: params_dict["citta"] = citta_str
+        if tipo_servizio_str: params_dict["tipo_servizio"] = tipo_servizio_str
         if data_dal_str: params_dict["data_dal"] = data_dal_str
         if data_al_str: params_dict["data_al"] = data_al_str
         return f"/admin/automezzi/rifornimenti?{urlencode(params_dict)}"
@@ -6414,6 +6421,7 @@ def list_rifornimenti(
         "opt_prodotti": opt_prodotti,
         "opt_carte": opt_carte,
         "opt_citta": opt_citta,
+        "opt_servizi": opt_servizi,
         "automezzi_list": automezzi_list,
         "import_result": import_result,
         "pagination": pagination,
@@ -6423,6 +6431,7 @@ def list_rifornimenti(
             "prodotto": prodotto or "",
             "pan_carta": pan_carta or "",
             "citta": citta or "",
+            "tipo_servizio": tipo_servizio or "",
             "data_dal": data_dal or "",
             "data_al": data_al or ""
         }
@@ -6437,6 +6446,7 @@ def export_rifornimenti_csv(
     prodotto: str = Query(None),
     pan_carta: str = Query(None),
     citta: str = Query(None),
+    tipo_servizio: str = Query(None),
     data_dal: str = Query(None),
     data_al: str = Query(None)
 ):
@@ -6462,7 +6472,7 @@ def export_rifornimenti_csv(
                 where_clauses.append("1=0")
 
         if q:
-            where_clauses.append("(LOWER(r.targa) LIKE LOWER(:q) OR LOWER(r.prodotto) LIKE LOWER(:q) OR LOWER(r.cod_impianto) LIKE LOWER(:q) OR LOWER(r.citta) LIKE LOWER(:q) OR LOWER(r.pan_carta) LIKE LOWER(:q))")
+            where_clauses.append("(LOWER(r.targa) LIKE LOWER(:q) OR LOWER(r.prodotto) LIKE LOWER(:q) OR LOWER(r.cod_impianto) LIKE LOWER(:q) OR LOWER(r.citta) LIKE LOWER(:q) OR LOWER(r.pan_carta) LIKE LOWER(:q) OR LOWER(r.tipo_servizio) LIKE LOWER(:q))")
             params["q"] = f"%{q.strip()}%"
         if targa:
             where_clauses.append("r.targa = :targa")
@@ -6476,6 +6486,9 @@ def export_rifornimenti_csv(
         if citta:
             where_clauses.append("r.citta = :citta")
             params["citta"] = citta
+        if tipo_servizio:
+            where_clauses.append("r.tipo_servizio = :tipo_servizio")
+            params["tipo_servizio"] = tipo_servizio.strip()
         if data_dal:
             where_clauses.append("r.data >= :data_dal")
             params["data_dal"] = data_dal
@@ -6832,9 +6845,8 @@ def import_rifornimenti(
     with engine.begin() as conn:
         # Pre-fetch existing refuelings for fast in-memory duplicate check
         db_rifornimenti_set = set()
-        for row in conn.execute(text("SELECT targa, data, COALESCE(ora, '') FROM rifornimenti")).all():
-            t_db = row[0].upper().replace(" ", "").replace("-", "") if row[0] else ""
-            db_rifornimenti_set.add((t_db, row[1], row[2]))
+        for row in conn.execute(text("SELECT targa, data, COALESCE(ora, ''), COALESCE(volume, 0), COALESCE(imp_scontato, imp_intero, 0), COALESCE(km, 0) FROM rifornimenti")).all():
+            db_rifornimenti_set.add(_rifornimento_dedup_key(row[0], row[1], row[2], row[3], row[4], row[5]))
 
         # Pre-fetch vehicles map
         automezzi_map = {}
@@ -6847,10 +6859,12 @@ def import_rifornimenti(
         for row in conn.execute(text("SELECT automezzo_id, MAX(data_registrazione) as max_d FROM registro_km_automezzi GROUP BY automezzo_id")).mappings().all():
             max_km_dates[row["automezzo_id"]] = row["max_d"]
 
-        # Pre-fetch registered km entries
+        # Pre-fetch registered km entries (date normalizzate ISO YYYY-MM-DD per confronto affidabile)
         km_reg_set = set()
         for row in conn.execute(text("SELECT automezzo_id, data_registrazione, km FROM registro_km_automezzi")).all():
-            km_reg_set.add((row[0], row[1], row[2]))
+            d_norm_obj = _parse_km_date(row[1])
+            d_norm_str = d_norm_obj.isoformat() if d_norm_obj else str(row[1] or "").strip()
+            km_reg_set.add((row[0], d_norm_str, int(row[2] or 0)))
 
         for line_idx, row in enumerate(reader, start=2):
             mapped_data = {}
@@ -6896,39 +6910,35 @@ def import_rifornimenti(
                 })
                 continue
 
-            # Optional vehicle KM odometer update logic
+            # Optional vehicle KM odometer update logic: registra tutte le rilevazioni valide (>= 10 km) nello storico
+            # indipendentemente dall'ordine delle righe nel CSV o da date più recenti già presenti, e aggiorna km_attuali al massimo.
             if aggiorna_km_auto and row_km >= 10 and targa:
                 car = automezzi_map.get(targa)
                 if car:
                     aid = car["automezzo_id"]
                     curr_km = vehicles_to_update.get(aid, car["km_attuali"])
-                    last_reg_date = max_km_dates.get(aid)
 
-                    if not last_reg_date or parsed_data > last_reg_date or curr_km == 0:
-                        if (aid, parsed_data, row_km) not in km_reg_set:
-                            note_km = f"Importato da Rifornimento {mapped_data.get('prodotto') or 'Carburante'}" + (f" (Carta PAN: {mapped_data.get('pan_carta')})" if mapped_data.get("pan_carta") else "")
-                            registro_km_to_insert.append({
-                                "aid": aid,
-                                "dreg": parsed_data,
-                                "km": row_km,
-                                "uid": uid,
-                                "note": note_km
-                            })
-                            km_reg_set.add((aid, parsed_data, row_km))
-                        
-                        if parsed_data > (last_reg_date or ""):
-                            max_km_dates[aid] = parsed_data
+                    if (aid, parsed_data, row_km) not in km_reg_set:
+                        note_km = f"Importato da Rifornimento {mapped_data.get('prodotto') or 'Carburante'}" + (f" (Carta PAN: {mapped_data.get('pan_carta')})" if mapped_data.get("pan_carta") else "")
+                        registro_km_to_insert.append({
+                            "aid": aid,
+                            "dreg": parsed_data,
+                            "km": row_km,
+                            "uid": uid,
+                            "note": note_km
+                        })
+                        km_reg_set.add((aid, parsed_data, row_km))
 
-                        if row_km > curr_km or curr_km == 0:
-                            vehicles_to_update[aid] = row_km
-                            automezzi_map[targa]["km_attuali"] = row_km
-                            km_updated_vehicles.add(aid)
+                    if row_km > curr_km or curr_km == 0:
+                        vehicles_to_update[aid] = row_km
+                        automezzi_map[targa]["km_attuali"] = row_km
+                        km_updated_vehicles.add(aid)
 
-            # Duplicate Check logic
-            pan_val = mapped_data.get("pan_carta") or ""
-            dup_targa_key = targa if targa else (pan_val or "KM1")
-            dup_key = (dup_targa_key, parsed_data, ora_val or "", parse_float(mapped_data.get("imp_scontato")) or parse_float(mapped_data.get("imp_intero")))
-            if dup_key in seen_in_file:
+            # Duplicate Check logic (sia interno al CSV sia contro record già presenti nel DB)
+            imp_ref = parse_float(mapped_data.get("imp_scontato")) or parse_float(mapped_data.get("imp_intero"))
+            vol_ref = parse_float(mapped_data.get("volume"))
+            db_key = _rifornimento_dedup_key(targa_effettiva, parsed_data, ora_val, vol_ref, imp_ref, row_km)
+            if db_key in seen_in_file:
                 discarded_list.append({
                     "linea": line_idx,
                     "targa": targa or "-",
@@ -6936,8 +6946,17 @@ def import_rifornimenti(
                     "motivo": f"Record duplicato all'interno del file CSV (targa: {targa or '-'}, data: {parsed_data}, ora: {ora_val or '-'})"
                 })
                 continue
+            if db_key in db_rifornimenti_set:
+                discarded_list.append({
+                    "linea": line_idx,
+                    "targa": targa or "-",
+                    "data": parsed_data or raw_data or "-",
+                    "motivo": f"Rifornimento già presente nel database (targa: {targa or '-'}, data: {parsed_data}, ora: {ora_val or '-'})"
+                })
+                continue
 
-            seen_in_file.add(dup_key)
+            seen_in_file.add(db_key)
+            db_rifornimenti_set.add(db_key)
 
             rifornimenti_to_insert.append({
                 "pan_carta": mapped_data.get("pan_carta"),
@@ -7081,6 +7100,10 @@ def import_rifornimenti_sogedi(
     vehicles_to_update = {}
 
     with engine.begin() as conn:
+        db_rifornimenti_set = set()
+        for row in conn.execute(text("SELECT targa, data, COALESCE(ora, ''), COALESCE(volume, 0), COALESCE(imp_scontato, imp_intero, 0), COALESCE(km, 0) FROM rifornimenti")).all():
+            db_rifornimenti_set.add(_rifornimento_dedup_key(row[0], row[1], row[2], row[3], row[4], row[5]))
+
         automezzi_map = {}
         for row in conn.execute(text("SELECT automezzo_id, targa, km_attuali FROM automezzi")).mappings().all():
             t_norm = row["targa"].upper().replace(" ", "").replace("-", "") if row["targa"] else ""
@@ -7143,38 +7166,33 @@ def import_rifornimenti_sogedi(
                 })
                 continue
 
-            # Optional vehicle KM odometer update
+            # Optional vehicle KM odometer update: registra tutte le rilevazioni valide (>= 10 km) nello storico
+            # indipendentemente dall'ordine delle righe nel CSV o da date più recenti già presenti, e aggiorna km_attuali al massimo.
             if aggiorna_km_auto and row_km >= 10 and targa:
                 car = automezzi_map.get(targa)
                 if car:
                     aid = car["automezzo_id"]
                     curr_km = vehicles_to_update.get(aid, car["km_attuali"])
-                    last_reg_date = max_km_dates.get(aid)
 
-                    if not last_reg_date or parsed_data > last_reg_date or curr_km == 0:
-                        if (aid, parsed_data, row_km) not in km_reg_set:
-                            note_km = f"Importato da Rifornimento Sogedi ({prodotto_val})"
-                            registro_km_to_insert.append({
-                                "aid": aid,
-                                "dreg": parsed_data,
-                                "km": row_km,
-                                "uid": uid,
-                                "note": note_km
-                            })
-                            km_reg_set.add((aid, parsed_data, row_km))
-                        
-                        if parsed_data > (last_reg_date or ""):
-                            max_km_dates[aid] = parsed_data
+                    if (aid, parsed_data, row_km) not in km_reg_set:
+                        note_km = f"Importato da Rifornimento Sogedi ({prodotto_val})"
+                        registro_km_to_insert.append({
+                            "aid": aid,
+                            "dreg": parsed_data,
+                            "km": row_km,
+                            "uid": uid,
+                            "note": note_km
+                        })
+                        km_reg_set.add((aid, parsed_data, row_km))
 
-                        if row_km > curr_km or curr_km == 0:
-                            vehicles_to_update[aid] = row_km
-                            automezzi_map[targa]["km_attuali"] = row_km
-                            km_updated_vehicles.add(aid)
+                    if row_km > curr_km or curr_km == 0:
+                        vehicles_to_update[aid] = row_km
+                        automezzi_map[targa]["km_attuali"] = row_km
+                        km_updated_vehicles.add(aid)
 
-            # Duplicate Check logic
-            dup_targa_key = targa if targa else "KM1"
-            dup_key = (dup_targa_key, parsed_data, ora_val or "", importo_val)
-            if dup_key in seen_in_file:
+            # Duplicate Check logic (sia interno al CSV sia contro record già presenti nel DB)
+            db_key = _rifornimento_dedup_key(targa_effettiva, parsed_data, ora_val, vol_val, importo_val, row_km)
+            if db_key in seen_in_file:
                 discarded_list.append({
                     "linea": line_idx,
                     "targa": targa or "-",
@@ -7182,8 +7200,17 @@ def import_rifornimenti_sogedi(
                     "motivo": f"Record duplicato all'interno del file CSV Sogedi (targa: {targa or '-'}, data: {parsed_data}, ora: {ora_val or '-'})"
                 })
                 continue
+            if db_key in db_rifornimenti_set:
+                discarded_list.append({
+                    "linea": line_idx,
+                    "targa": targa or "-",
+                    "data": parsed_data or raw_data or "-",
+                    "motivo": f"Rifornimento Sogedi già presente nel database (targa: {targa or '-'}, data: {parsed_data}, ora: {ora_val or '-'})"
+                })
+                continue
 
-            seen_in_file.add(dup_key)
+            seen_in_file.add(db_key)
+            db_rifornimenti_set.add(db_key)
 
             imp_no_iva = round(importo_val / 1.22, 2) if importo_val else 0.0
             iva_val = round(importo_val - imp_no_iva, 2) if importo_val else 0.0
@@ -7248,5 +7275,190 @@ def import_rifornimenti_sogedi(
     }
 
     return RedirectResponse(url="/admin/automezzi/rifornimenti", status_code=303)
+
+
+@router.post("/admin/automezzi/rifornimenti/sincronizza-km")
+def sync_km_from_all_rifornimenti(r: Request):
+    """
+    Sincronizza retroattivamente il Registro Storico KM (registro_km_automezzi) e
+    automezzi.km_attuali a partire da tutti i rifornimenti già presenti in archivio
+    con targa valida e km >= 10.
+    """
+    if "user" not in r.session:
+        return RedirectResponse(url="/login", status_code=303)
+    user = r.session.get("user")
+    role = user.get("ruolo")
+    if role not in ("admin", "fleet_manager", "global_fleet_manager"):
+        return RedirectResponse(url="/", status_code=303)
+
+    uid = user.get("id")
+    registro_km_to_insert = []
+    vehicles_to_update = {}
+
+    with engine.begin() as conn:
+        rep_where = ""
+        rep_params = {}
+        if role == "fleet_manager":
+            user_rep_id = conn.execute(text("SELECT reparto_id FROM users WHERE user_id = :uid"), {"uid": uid}).scalar()
+            if user_rep_id is not None:
+                rep_where = "WHERE reparto_assegnato_id = :rep_id"
+                rep_params["rep_id"] = user_rep_id
+            else:
+                rep_where = "WHERE 1=0"
+
+        automezzi_map = {}
+        for row in conn.execute(text(f"SELECT automezzo_id, targa, km_attuali FROM automezzi {rep_where}"), rep_params).mappings().all():
+            t_norm = (row["targa"] or "").upper().replace(" ", "").replace("-", "")
+            if t_norm:
+                automezzi_map[t_norm] = {"automezzo_id": row["automezzo_id"], "km_attuali": int(row["km_attuali"] or 0)}
+
+        km_reg_set = set()
+        for row in conn.execute(text("SELECT automezzo_id, data_registrazione, km FROM registro_km_automezzi")).all():
+            d_obj = _parse_km_date(row[1])
+            d_str = d_obj.isoformat() if d_obj else str(row[1] or "").strip()
+            km_reg_set.add((row[0], d_str, int(row[2] or 0)))
+
+        rif_rows = conn.execute(text("""
+            SELECT targa, data, km, prodotto, pan_carta, tipo_servizio
+            FROM rifornimenti
+            WHERE km >= 10 AND targa IS NOT NULL AND targa != ''
+        """)).mappings().all()
+
+        for rf in rif_rows:
+            t_norm = (rf["targa"] or "").upper().replace(" ", "").replace("-", "")
+            car = automezzi_map.get(t_norm)
+            if not car:
+                continue
+
+            d_obj = _parse_km_date(rf["data"])
+            if not d_obj:
+                continue
+            d_iso = d_obj.isoformat()
+            try:
+                r_km = int(rf["km"] or 0)
+            except Exception:
+                continue
+            if r_km < 10:
+                continue
+
+            aid = car["automezzo_id"]
+            if (aid, d_iso, r_km) not in km_reg_set:
+                src_label = rf["tipo_servizio"] or rf["prodotto"] or "Carburante"
+                note_km = f"Sincronizzato da Rifornimento ({src_label})" + (f" (Carta PAN: {rf['pan_carta']})" if rf["pan_carta"] else "")
+                registro_km_to_insert.append({
+                    "aid": aid,
+                    "dreg": d_iso,
+                    "km": r_km,
+                    "uid": uid,
+                    "note": note_km,
+                })
+                km_reg_set.add((aid, d_iso, r_km))
+
+            curr_km = vehicles_to_update.get(aid, car["km_attuali"])
+            if r_km > curr_km or curr_km == 0:
+                vehicles_to_update[aid] = r_km
+                car["km_attuali"] = r_km
+
+        if registro_km_to_insert:
+            conn.execute(text("""
+                INSERT INTO registro_km_automezzi (
+                    automezzo_id, data_registrazione, km, sorgente, user_id, note
+                ) VALUES (
+                    :aid, :dreg, :km, 'Carta Carburante', :uid, :note
+                )
+            """), registro_km_to_insert)
+
+        for aid, new_km in vehicles_to_update.items():
+            conn.execute(text("UPDATE automezzi SET km_attuali = :new_km WHERE automezzo_id = :aid"), {"new_km": new_km, "aid": aid})
+
+    referer = r.headers.get("referer") or "/admin/automezzi/rifornimenti"
+    base_url = referer.split("?")[0]
+    if base_url.endswith("/admin/automezzi/analisi-km"):
+        target = f"/admin/automezzi/analisi-km?sync_km_records={len(registro_km_to_insert)}&sync_km_vehicles={len(vehicles_to_update)}"
+    else:
+        target = f"/admin/automezzi/rifornimenti?sync_km_records={len(registro_km_to_insert)}&sync_km_vehicles={len(vehicles_to_update)}"
+    return RedirectResponse(url=target, status_code=303)
+
+
+def _rifornimento_dedup_key(targa, data_val, ora_val, volume_val, importo_val, km_val):
+    t_norm = (str(targa or "").upper().replace(" ", "").replace("-", "")).strip()
+    d_obj = _parse_km_date(data_val)
+    d_norm = d_obj.isoformat() if d_obj else str(data_val or "").strip()
+    o_norm = str(ora_val or "").strip()
+    if len(o_norm) == 4 and o_norm[1] == ":":
+        o_norm = "0" + o_norm
+    elif len(o_norm) == 7 and o_norm[1] == ":":
+        o_norm = "0" + o_norm
+    if len(o_norm) >= 5:
+        o_norm = o_norm[:5]
+    try:
+        v_norm = round(float(volume_val or 0.0), 2)
+    except Exception:
+        v_norm = 0.0
+    try:
+        i_norm = round(float(importo_val or 0.0), 2)
+    except Exception:
+        i_norm = 0.0
+    try:
+        k_norm = int(float(km_val or 0))
+    except Exception:
+        k_norm = 0
+    return (t_norm, d_norm, o_norm, v_norm, i_norm, k_norm)
+
+
+@router.post("/admin/automezzi/rifornimenti/pulisci-duplicati")
+def pulisci_duplicati_rifornimenti(r: Request):
+    """
+    Individua e rimuove i rifornimenti duplicati/triplicati dalla tabella `rifornimenti`,
+    mantenendo per ogni chiave logica (targa, data, ora, volume, importo, km)
+    il record più vecchio (MIN rifornimento_id).
+    """
+    if "user" not in r.session:
+        return RedirectResponse(url="/login", status_code=303)
+    user = r.session.get("user")
+    role = user.get("ruolo")
+    if role not in ("admin", "fleet_manager", "global_fleet_manager"):
+        return RedirectResponse(url="/", status_code=303)
+
+    removed_count = 0
+    with engine.begin() as conn:
+        where_sql = "1=1"
+        params = {}
+        if role == "fleet_manager":
+            user_rep_id = conn.execute(text("SELECT reparto_id FROM users WHERE user_id = :uid"), {"uid": user.get("id")}).scalar()
+            if user_rep_id is not None:
+                where_sql = "UPPER(TRIM(targa)) IN (SELECT UPPER(TRIM(targa)) FROM automezzi WHERE reparto_assegnato_id = :rep_id)"
+                params["rep_id"] = user_rep_id
+            else:
+                where_sql = "1=0"
+
+        rows = conn.execute(text(f"""
+            SELECT rifornimento_id, targa, data, ora, volume, imp_scontato, imp_intero, km
+            FROM rifornimenti
+            WHERE {where_sql}
+            ORDER BY rifornimento_id ASC
+        """), params).mappings().all()
+
+        seen_keys = set()
+        ids_to_delete = []
+        for row in rows:
+            imp = row["imp_scontato"] if (row["imp_scontato"] is not None and float(row["imp_scontato"] or 0) != 0) else (row["imp_intero"] or 0)
+            k = _rifornimento_dedup_key(row["targa"], row["data"], row["ora"], row["volume"], imp, row["km"])
+            if k in seen_keys:
+                ids_to_delete.append(row["rifornimento_id"])
+            else:
+                seen_keys.add(k)
+
+        # Eliminazione in blocchi per sicurezza su grandi tabelle
+        chunk_size = 200
+        for i in range(0, len(ids_to_delete), chunk_size):
+            chunk = ids_to_delete[i : i + chunk_size]
+            placeholders = ", ".join(f":id_{j}" for j in range(len(chunk)))
+            del_params = {f"id_{j}": val for j, val in enumerate(chunk)}
+            conn.execute(text(f"DELETE FROM rifornimenti WHERE rifornimento_id IN ({placeholders})"), del_params)
+
+        removed_count = len(ids_to_delete)
+
+    return RedirectResponse(url=f"/admin/automezzi/rifornimenti?dedup_removed={removed_count}", status_code=303)
 
 
