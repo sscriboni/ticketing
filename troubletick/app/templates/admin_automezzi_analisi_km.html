@@ -336,6 +336,9 @@
                   <a href="/admin/automezzi/registro-km/{{ row.automezzo_id }}" class="btn btn-outline-secondary py-0 px-2" title="Apri Registro Storico KM">
                     <i class="bi bi-speedometer2"></i>
                   </a>
+                  <a href="/admin/automezzi/carte-carburante?q={{ row.targa | urlencode }}" class="btn btn-outline-danger py-0 px-2" title="Carte Carburante associate a {{ row.targa }}">
+                    <i class="bi bi-credit-card-2-front"></i>
+                  </a>
                 </div>
               </td>
             </tr>
