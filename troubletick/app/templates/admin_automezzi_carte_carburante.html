@@ -223,6 +223,7 @@
                             <th>Reparto</th>
                             <th class="text-center">Rifornimenti</th>
                             <th class="text-end">Litri / Spesa</th>
+                            <th class="text-end">Litri Medi</th>
                             <th>Periodo Utilizzo</th>
                             <th class="text-end">Ultimo KM</th>
                             <th>Sequenzialità KM</th>
@@ -233,7 +234,7 @@
                     <tbody>
                         {% if not cards %}
                         <tr>
-                            <td colspan="10" class="text-center py-5 text-muted">
+                            <td colspan="11" class="text-center py-5 text-muted">
                                 <i class="bi bi-credit-card fs-2 d-block mb-2"></i>
                                 Nessuna carta carburante trovata con i filtri selezionati.
                             </td>
@@ -290,6 +291,9 @@
                             <td class="text-end text-nowrap">
                                 <div class="fw-semibold text-danger">{{ "{:,.2f}".format(c.litri_totali) }} L</div>
                                 <div class="small text-success fw-semibold">€ {{ "{:,.2f}".format(c.spesa_totale) }}</div>
+                            </td>
+                            <td class="text-end text-nowrap">
+                                <span class="fw-semibold text-dark">{{ "{:,.2f}".format(c.litri_medi) }} L</span>
                             </td>
                             <td class="text-nowrap">
                                 <div class="small"><span class="text-muted">Dal:</span> {{ c.prima_data or '-' }}</div>
@@ -445,12 +449,61 @@
                             </div>
                             <span id="detailAnomBadge" class="badge bg-secondary"></span>
                         </div>
-                        <a id="detailFullRegLink" href="#" class="btn btn-sm btn-outline-primary">
-                            <i class="bi bi-box-arrow-up-right me-1"></i>Apri nel Registro Rifornimenti
-                        </a>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" id="btnAutoFixKm" class="btn btn-sm btn-warning text-dark fw-semibold d-none" onclick="loadAutoFixPreview()">
+                                <i class="bi bi-magic me-1"></i>Correzione Automatica KM
+                            </button>
+                            <a id="detailFullRegLink" href="#" class="btn btn-sm btn-outline-primary">
+                                <i class="bi bi-box-arrow-up-right me-1"></i>Apri nel Registro Rifornimenti
+                            </a>
+                        </div>
                     </div>
 
                     <div id="detailAlert" class="alert d-none py-2 small mb-2"></div>
+
+                    <!-- Pannello Anteprima Correzione Automatica KM -->
+                    <div id="autoFixPanel" class="card border-warning bg-warning-subtle mb-3 d-none">
+                        <div class="card-body p-3">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                <div>
+                                    <h6 class="fw-bold mb-0 text-dark">
+                                        <i class="bi bi-magic me-1 text-warning-emphasis"></i>Anteprima Correzione Automatica KM
+                                    </h6>
+                                    <small id="autoFixInfo" class="text-muted"></small>
+                                </div>
+                                <div class="d-flex align-items-center gap-2">
+                                    <label for="autoFixKmLInput" class="small fw-semibold mb-0 text-nowrap">Media km/L:</label>
+                                    <input type="number" step="0.1" min="1" max="60" id="autoFixKmLInput" class="form-control form-control-sm fw-bold" style="width: 85px;">
+                                    <button type="button" class="btn btn-sm btn-outline-dark" onclick="recalcAutoFixPreview()">
+                                        <i class="bi bi-arrow-clockwise me-1"></i>Ricalcola
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="table-responsive bg-white rounded border mb-2">
+                                <table class="table table-sm align-middle mb-0" style="font-size: 0.82rem;">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th style="width: 34px;" class="text-center">
+                                                <input type="checkbox" class="form-check-input" id="autoFixCheckAll" checked onchange="toggleAllAutoFix(this.checked)">
+                                            </th>
+                                            <th>Data</th>
+                                            <th class="text-end">Litri</th>
+                                            <th>Motivo</th>
+                                            <th class="text-end">KM Attuale</th>
+                                            <th style="width: 155px;">KM Presunto</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="autoFixTableBody"></tbody>
+                                </table>
+                            </div>
+                            <div class="d-flex justify-content-end gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="closeAutoFixPanel()">Annulla</button>
+                                <button type="button" id="btnConfirmAutoFix" class="btn btn-sm btn-success fw-bold" onclick="applyAutoFixCorrections()">
+                                    <i class="bi bi-check-circle-fill me-1"></i>Conferma e Applica Correzioni
+                                </button>
+                            </div>
+                        </div>
+                    </div>
 
                     <div class="table-responsive">
                         <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.84rem;">
@@ -553,6 +606,8 @@
             document.getElementById("detailOnlyAnomalies").checked = false;
             document.getElementById("detailFullRegLink").href = "/admin/automezzi/rifornimenti?pan_carta=" + encodeURIComponent(pan);
             document.getElementById("detailAlert").className = "alert d-none py-2 small mb-2";
+            document.getElementById("autoFixPanel").classList.add("d-none");
+            document.getElementById("btnAutoFixKm").classList.add("d-none");
             document.getElementById("detailTableBody").innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm me-2"></div>Caricamento...</td></tr>';
 
             const modalEl = document.getElementById("cardDetailModal");
@@ -576,12 +631,16 @@
                 document.getElementById("detailSubtitle").textContent =
                     `${tot} rifornimenti in ordine cronologico · Stato: ${data.escludi_km ? "Esclusa dai KM" : "Valida per KM"}`;
                 const badge = document.getElementById("detailAnomBadge");
+                const btnAutoFix = document.getElementById("btnAutoFixKm");
                 if (anom > 0) {
                     badge.className = "badge bg-danger";
                     badge.textContent = `${anom} ${anom === 1 ? "anomalia KM" : "anomalie KM"}`;
+                    btnAutoFix.classList.remove("d-none");
                 } else {
                     badge.className = "badge bg-success";
                     badge.textContent = "Tutti i KM sono sequenziali";
+                    btnAutoFix.classList.add("d-none");
+                    document.getElementById("autoFixPanel").classList.add("d-none");
                 }
                 renderDetailRows();
             } catch (e) {
@@ -680,6 +739,142 @@
             } catch (e) {
                 alertEl.className = "alert alert-danger py-2 small mb-2";
                 alertEl.textContent = "Errore di connessione durante il salvataggio.";
+            }
+        }
+
+        function closeAutoFixPanel() {
+            document.getElementById("autoFixPanel").classList.add("d-none");
+        }
+
+        function toggleAllAutoFix(checked) {
+            document.querySelectorAll(".autofix-check").forEach(cb => { cb.checked = checked; });
+        }
+
+        async function loadAutoFixPreview(customKmL = null) {
+            const panel = document.getElementById("autoFixPanel");
+            const tbody = document.getElementById("autoFixTableBody");
+            const infoEl = document.getElementById("autoFixInfo");
+            const alertEl = document.getElementById("detailAlert");
+            alertEl.className = "alert d-none py-2 small mb-2";
+
+            panel.classList.remove("d-none");
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-3 text-muted"><div class="spinner-border spinner-border-sm me-2"></div>Calcolo media km/L e stima chilometraggi...</td></tr>';
+
+            let url = "/admin/automezzi/carte-carburante/anteprima-correzione-km?pan_carta=" + encodeURIComponent(currentDetailPan);
+            if (customKmL !== null && !isNaN(customKmL) && customKmL > 0) {
+                url += "&km_per_litro=" + encodeURIComponent(customKmL);
+            }
+
+            try {
+                const resp = await fetch(url);
+                const data = await resp.json();
+                if (!resp.ok || !data.ok) {
+                    tbody.innerHTML = `<tr><td colspan="6" class="text-center text-danger py-3">${escapeHtml(data.error || "Errore nel calcolo dell'anteprima")}</td></tr>`;
+                    return;
+                }
+                document.getElementById("autoFixKmLInput").value = data.km_per_litro;
+                if (data.used_fallback) {
+                    infoEl.textContent = `Nessun intervallo valido (3–40 km/L) disponibile: usato valore predefinito ${data.km_per_litro} km/L (modificabile).`;
+                } else {
+                    infoEl.textContent = `Media calcolata su ${data.valid_intervals} intervalli validi: ${data.computed_km_per_litro} km/L.`;
+                }
+
+                const proposals = data.proposals || [];
+                if (proposals.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="6" class="text-center text-success py-3"><i class="bi bi-check-circle me-1"></i>Nessuna anomalia da correggere.</td></tr>';
+                    document.getElementById("btnConfirmAutoFix").disabled = true;
+                    return;
+                }
+                document.getElementById("btnConfirmAutoFix").disabled = false;
+                document.getElementById("autoFixCheckAll").checked = true;
+
+                tbody.innerHTML = proposals.map(p => `
+                    <tr>
+                        <td class="text-center">
+                            <input type="checkbox" class="form-check-input autofix-check" data-rid="${p.rifornimento_id}" checked>
+                        </td>
+                        <td class="text-nowrap">${escapeHtml(p.data)}${p.ora ? ' <small class="text-muted">' + escapeHtml(p.ora) + '</small>' : ''}</td>
+                        <td class="text-end text-nowrap">${Number(p.litri || 0).toFixed(2)} L</td>
+                        <td>
+                            <span class="badge ${p.motivo.includes('Picco') ? 'bg-warning text-dark' : 'bg-danger'}">${escapeHtml(p.motivo)}</span>
+                            ${p.prev_km !== null ? `<div class="small text-muted">Prec: ${Number(p.prev_km).toLocaleString("it-IT")} km</div>` : ''}
+                        </td>
+                        <td class="text-end text-danger fw-semibold text-decoration-line-through text-nowrap">${Number(p.km_attuale).toLocaleString("it-IT")} km</td>
+                        <td>
+                            <input type="number" min="0" class="form-control form-control-sm fw-bold text-success border-success autofix-km-input" data-rid="${p.rifornimento_id}" value="${p.km_proposto}">
+                        </td>
+                    </tr>
+                `).join("");
+            } catch (e) {
+                tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-3">Errore di rete nel calcolo dell\'anteprima.</td></tr>';
+            }
+        }
+
+        function recalcAutoFixPreview() {
+            const val = parseFloat(document.getElementById("autoFixKmLInput").value);
+            if (!val || val <= 0) {
+                alert("Inserisci una media km/L valida (> 0).");
+                return;
+            }
+            loadAutoFixPreview(val);
+        }
+
+        async function applyAutoFixCorrections() {
+            const corrections = [];
+            document.querySelectorAll(".autofix-check:checked").forEach(cb => {
+                const rid = parseInt(cb.dataset.rid, 10);
+                const inp = document.querySelector(`.autofix-km-input[data-rid="${rid}"]`);
+                if (inp) {
+                    const km = parseInt(inp.value, 10);
+                    if (!isNaN(km) && km >= 0) {
+                        corrections.push({ rifornimento_id: rid, km: km });
+                    }
+                }
+            });
+
+            if (corrections.length === 0) {
+                alert("Seleziona almeno una correzione da applicare.");
+                return;
+            }
+
+            const btn = document.getElementById("btnConfirmAutoFix");
+            const alertEl = document.getElementById("detailAlert");
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Applicazione...';
+
+            try {
+                const resp = await fetch("/admin/automezzi/carte-carburante/auto-correggi-km", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        pan_carta: currentDetailPan,
+                        corrections: corrections
+                    })
+                });
+                const res = await resp.json();
+                if (!resp.ok || !res.ok) {
+                    alertEl.className = "alert alert-danger py-2 small mb-2";
+                    alertEl.textContent = res.error || "Errore durante l'applicazione delle correzioni.";
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i>Conferma e Applica Correzioni';
+                    return;
+                }
+                detailModified = true;
+                closeAutoFixPanel();
+                let msg = `Applicate ${res.updated_rifornimenti} correzioni KM sui rifornimenti.`;
+                if (res.updated_storico_km > 0) {
+                    msg += ` Aggiornate anche ${res.updated_storico_km} voci nello Storico KM e ricalcolati ${res.recalc_vehicles} contachilometri.`;
+                }
+                alertEl.className = "alert alert-success py-2 small mb-2";
+                alertEl.textContent = msg;
+                btn.disabled = false;
+                btn.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i>Conferma e Applica Correzioni';
+                await reloadCardDetail();
+            } catch (e) {
+                alertEl.className = "alert alert-danger py-2 small mb-2";
+                alertEl.textContent = "Errore di connessione durante l'applicazione delle correzioni.";
+                btn.disabled = false;
+                btn.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i>Conferma e Applica Correzioni';
             }
         }
     </script>

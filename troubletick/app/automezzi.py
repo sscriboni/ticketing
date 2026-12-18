@@ -7902,6 +7902,7 @@ def list_carte_carburante(
             "servizi": sorted(servizi_card),
             "num_rifornimenti": len(rows),
             "litri_totali": round(tot_litri, 2),
+            "litri_medi": round(tot_litri / len(rows), 2) if rows else 0.0,
             "spesa_totale": round(tot_spesa, 2),
             "prima_data": prima_data,
             "ultima_data": ultima_data,
@@ -8254,6 +8255,274 @@ def correggi_rifornimento_da_carta(
         })
 
     return JSONResponse({"ok": True, "rifornimento_id": rifornimento_id, "km": new_km})
+
+
+def _compute_card_auto_fix_plan(enriched_rows, custom_km_per_litro: Optional[float] = None):
+    """
+    Calcola la media km/litro sugli intervalli validi e plausibili (3..40 km/L) della carta
+    e propone i KM presunti per picchi errati isolati e regressioni (lasciando invariati i km < 10).
+    """
+    valid_rows = [row for row in enriched_rows if int(row.get("km") or 0) >= 10]
+
+    sum_delta_km = 0.0
+    sum_litri = 0.0
+    valid_intervals = 0
+    for idx in range(1, len(valid_rows)):
+        prev_r = valid_rows[idx - 1]
+        curr_r = valid_rows[idx]
+        d_km = int(curr_r["km"]) - int(prev_r["km"])
+        litri = float(curr_r.get("volume") or 0.0)
+        if d_km > 0 and litri > 0:
+            ratio = d_km / litri
+            if 3.0 <= ratio <= 40.0:
+                sum_delta_km += d_km
+                sum_litri += litri
+                valid_intervals += 1
+
+    computed_km_l = round(sum_delta_km / sum_litri, 2) if sum_litri > 0 else 14.0
+    used_fallback = (valid_intervals == 0)
+    km_per_litro = (
+        round(float(custom_km_per_litro), 2)
+        if (custom_km_per_litro is not None and float(custom_km_per_litro) > 0)
+        else computed_km_l
+    )
+
+    proposals = []
+    if len(valid_rows) < 2:
+        return {
+            "km_per_litro": km_per_litro,
+            "computed_km_per_litro": computed_km_l,
+            "valid_intervals": valid_intervals,
+            "used_fallback": used_fallback,
+            "proposals": proposals,
+        }
+
+    # Gestione eventuale picco isolato sulla primissima riga (es. 500500 -> 50000 -> 50400)
+    last_good_km = int(valid_rows[0]["km"])
+    if (
+        len(valid_rows) >= 3
+        and int(valid_rows[0]["km"]) > int(valid_rows[1]["km"])
+        and int(valid_rows[2]["km"]) >= int(valid_rows[1]["km"])
+    ):
+        litri_next = float(valid_rows[1].get("volume") or 0.0)
+        est0 = max(10, int(valid_rows[1]["km"]) - int(round(litri_next * km_per_litro)))
+        if est0 > int(valid_rows[1]["km"]):
+            est0 = int(valid_rows[1]["km"])
+        proposals.append({
+            "rifornimento_id": valid_rows[0]["rifornimento_id"],
+            "data": valid_rows[0]["data"],
+            "ora": valid_rows[0].get("ora") or "",
+            "targa": valid_rows[0].get("targa") or "",
+            "litri": round(float(valid_rows[0].get("volume") or 0.0), 2),
+            "motivo": "Picco iniziale errato",
+            "prev_km": None,
+            "km_attuale": int(valid_rows[0]["km"]),
+            "km_proposto": est0,
+        })
+        last_good_km = est0
+
+    for i in range(1, len(valid_rows)):
+        curr = valid_rows[i]
+        curr_km = int(curr["km"])
+        litri = float(curr.get("volume") or 0.0)
+
+        # 1. Riconoscimento picco isolato errato (es. 50.000 -> 500.500 -> 50.900)
+        if i + 1 < len(valid_rows):
+            nxt_km = int(valid_rows[i + 1]["km"])
+            if curr_km > nxt_km and nxt_km >= last_good_km:
+                est = last_good_km + int(round(litri * km_per_litro))
+                if est > nxt_km:
+                    est = (last_good_km + nxt_km) // 2
+                proposals.append({
+                    "rifornimento_id": curr["rifornimento_id"],
+                    "data": curr["data"],
+                    "ora": curr.get("ora") or "",
+                    "targa": curr.get("targa") or "",
+                    "litri": round(litri, 2),
+                    "motivo": "Picco errato",
+                    "prev_km": last_good_km,
+                    "km_attuale": curr_km,
+                    "km_proposto": est,
+                })
+                last_good_km = est
+                continue
+
+        # 2. Regressione KM rispetto al precedente valore valido
+        if curr_km < last_good_km:
+            est = last_good_km + int(round(litri * km_per_litro))
+            if i + 1 < len(valid_rows):
+                nxt_km = int(valid_rows[i + 1]["km"])
+                if nxt_km >= last_good_km and est > nxt_km:
+                    est = (last_good_km + nxt_km) // 2
+            proposals.append({
+                "rifornimento_id": curr["rifornimento_id"],
+                "data": curr["data"],
+                "ora": curr.get("ora") or "",
+                "targa": curr.get("targa") or "",
+                "litri": round(litri, 2),
+                "motivo": "Regressione KM",
+                "prev_km": last_good_km,
+                "km_attuale": curr_km,
+                "km_proposto": est,
+            })
+            last_good_km = est
+            continue
+
+        last_good_km = curr_km
+
+    return {
+        "km_per_litro": km_per_litro,
+        "computed_km_per_litro": computed_km_l,
+        "valid_intervals": valid_intervals,
+        "used_fallback": used_fallback,
+        "proposals": proposals,
+    }
+
+
+@router.get("/admin/automezzi/carte-carburante/anteprima-correzione-km")
+def anteprima_correzione_km_carta(
+    r: Request,
+    pan_carta: str = Query(...),
+    km_per_litro: Optional[float] = Query(None),
+):
+    if "user" not in r.session:
+        return JSONResponse({"error": "Non autenticato"}, status_code=401)
+    user = r.session.get("user")
+    if user.get("ruolo") not in ("admin", "fleet_manager", "global_fleet_manager"):
+        return JSONResponse({"error": "Non autorizzato"}, status_code=403)
+
+    pan_clean = (pan_carta or "").strip()
+    if not pan_clean:
+        return JSONResponse({"error": "PAN carta mancante"}, status_code=400)
+
+    with engine.connect() as conn:
+        is_scoped, allowed_targhe = _get_fleet_manager_targhe_scope(conn, user)
+        rif_rows = conn.execute(text("""
+            SELECT rifornimento_id, pan_carta, data, ora, prodotto, targa, km,
+                   volume, imp_scontato, imp_intero, citta, tipo_servizio
+            FROM rifornimenti
+            WHERE UPPER(TRIM(pan_carta)) = UPPER(:pan)
+        """), {"pan": pan_clean}).mappings().all()
+
+        if is_scoped:
+            has_allowed = any(
+                (str(x.get("targa") or "").upper().replace(" ", "").replace("-", "") in allowed_targhe)
+                for x in rif_rows
+            )
+            if not has_allowed:
+                return JSONResponse({"error": "Carta non appartenente al tuo reparto"}, status_code=403)
+
+    enriched, _, _, _, _ = _analyze_card_rifornimenti([dict(x) for x in rif_rows], include_enriched=True)
+    plan = _compute_card_auto_fix_plan(enriched, custom_km_per_litro=km_per_litro)
+    return JSONResponse({"ok": True, "pan_carta": pan_clean, **plan})
+
+
+@router.post("/admin/automezzi/carte-carburante/auto-correggi-km")
+async def applica_correzione_km_carta(r: Request):
+    """
+    Applica le correzioni KM confermate per una carta carburante su `rifornimenti`
+    e, se la carta non è esclusa dai KM, aggiorna anche eventuali record corrispondenti
+    in `registro_km_automezzi` ricalcolando `automezzi.km_attuali`.
+    """
+    if "user" not in r.session:
+        return JSONResponse({"ok": False, "error": "Non autenticato"}, status_code=401)
+    user = r.session.get("user")
+    if user.get("ruolo") not in ("admin", "fleet_manager", "global_fleet_manager"):
+        return JSONResponse({"ok": False, "error": "Non autorizzato"}, status_code=403)
+
+    try:
+        payload = await r.json()
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Payload JSON non valido"}, status_code=400)
+
+    pan_clean = str((payload or {}).get("pan_carta") or "").strip()
+    corrections = (payload or {}).get("corrections") or []
+    if not pan_clean or not isinstance(corrections, list) or len(corrections) == 0:
+        return JSONResponse({"ok": False, "error": "Nessuna correzione da applicare"}, status_code=400)
+
+    updated_rif = 0
+    updated_storico = 0
+    affected_vehicles = set()
+
+    _ensure_carte_carburante_table()
+
+    with engine.begin() as conn:
+        is_scoped, allowed_targhe = _get_fleet_manager_targhe_scope(conn, user)
+
+        excluded_cards = _get_excluded_fuel_cards(conn)
+        is_card_excluded = pan_clean.upper() in excluded_cards
+
+        auto_by_targa = {}
+        if not is_card_excluded:
+            for a in conn.execute(text("SELECT automezzo_id, targa FROM automezzi")).mappings().all():
+                tn = (a["targa"] or "").upper().replace(" ", "").replace("-", "")
+                if tn:
+                    auto_by_targa[tn] = a["automezzo_id"]
+
+        for item in corrections:
+            try:
+                rid = int(item.get("rifornimento_id"))
+                new_km = max(0, int(item.get("km")))
+            except Exception:
+                continue
+
+            row = conn.execute(text("""
+                SELECT rifornimento_id, pan_carta, targa, data, km
+                FROM rifornimenti
+                WHERE rifornimento_id = :rid
+            """), {"rid": rid}).mappings().first()
+            if not row:
+                continue
+            if str(row["pan_carta"] or "").strip().upper() != pan_clean.upper():
+                continue
+            t_norm = str(row["targa"] or "").upper().replace(" ", "").replace("-", "")
+            if is_scoped and t_norm not in allowed_targhe:
+                continue
+
+            old_km = int(row["km"] or 0)
+            if old_km == new_km:
+                continue
+
+            conn.execute(
+                text("UPDATE rifornimenti SET km = :new_km WHERE rifornimento_id = :rid"),
+                {"new_km": new_km, "rid": rid},
+            )
+            updated_rif += 1
+
+            if not is_card_excluded and t_norm in auto_by_targa:
+                aid = auto_by_targa[t_norm]
+                d_iso = _fast_iso_date(row["data"])
+                reg_matches = conn.execute(text("""
+                    SELECT registro_km_id, data_registrazione
+                    FROM registro_km_automezzi
+                    WHERE automezzo_id = :aid AND km = :old_km AND sorgente = 'Carta Carburante'
+                """), {"aid": aid, "old_km": old_km}).all()
+                for rkid, dreg in reg_matches:
+                    if _fast_iso_date(dreg) == d_iso:
+                        conn.execute(
+                            text("UPDATE registro_km_automezzi SET km = :new_km WHERE registro_km_id = :rkid"),
+                            {"new_km": new_km, "rkid": rkid},
+                        )
+                        updated_storico += 1
+                        affected_vehicles.add(aid)
+
+        for aid in affected_vehicles:
+            max_km = conn.execute(
+                text("SELECT COALESCE(MAX(km), 0) FROM registro_km_automezzi WHERE automezzo_id = :aid"),
+                {"aid": aid},
+            ).scalar()
+            conn.execute(
+                text("UPDATE automezzi SET km_attuali = :new_km WHERE automezzo_id = :aid"),
+                {"new_km": int(max_km or 0), "aid": aid},
+            )
+
+    return JSONResponse({
+        "ok": True,
+        "updated_rifornimenti": updated_rif,
+        "updated_storico_km": updated_storico,
+        "recalc_vehicles": len(affected_vehicles),
+    })
+
 
 
 
