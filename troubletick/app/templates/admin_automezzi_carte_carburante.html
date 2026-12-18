@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="it">
+
+<head>
+    <meta charset="utf-8">
+    <title>Carte Carburante — {{ cfg.app_title }}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+    <style>
+        .table-container {
+            background: white;
+            border-radius: 8px;
+            padding: 1rem;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+            border: 1px solid #dee2e6;
+        }
+        .custom-table {
+            font-size: 0.85rem;
+        }
+        .custom-table th {
+            font-weight: 600;
+            color: #495057;
+            text-transform: uppercase;
+            font-size: 0.74rem;
+            letter-spacing: 0.3px;
+            border-bottom: 2px solid #dee2e6;
+            padding: 0.55rem 0.6rem;
+            white-space: nowrap;
+        }
+        .custom-table td {
+            vertical-align: middle;
+            padding: 0.5rem 0.6rem;
+        }
+        .kpi-card {
+            border: 1px solid #e9ecef;
+            border-radius: 10px;
+            background: #ffffff;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        .kpi-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 12px rgba(0,0,0,0.08);
+        }
+        .pan-badge {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.85rem;
+            letter-spacing: 0.4px;
+        }
+        .row-anomalia {
+            background-color: #fff5f5 !important;
+        }
+        .row-esclusa {
+            background-color: #f8f9fa;
+        }
+    </style>
+</head>
+
+<body class="bg-light">
+    {% include "navbar.html" %}
+
+    <div class="container-fluid px-4 py-4">
+
+        <!-- Feedback Alerts -->
+        {% if request.query_params.get('updated_card') %}
+        <div class="alert alert-success alert-dismissible fade show shadow-sm border-0 mb-3" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i>
+            Carta <strong>{{ request.query_params.get('updated_card') }}</strong> aggiornata:
+            {% if request.query_params.get('esclusa') == '1' %}
+                contrassegnata come <strong>Esclusa dalla registrazione KM</strong>. I suoi rifornimenti non aggiorneranno più i contachilometri.
+            {% else %}
+                contrassegnata come <strong>Valida per la registrazione KM</strong>.
+            {% endif %}
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Chiudi"></button>
+        </div>
+        {% endif %}
+
+        {% if request.query_params.get('removed_km') is not none %}
+        <div class="alert alert-info alert-dismissible fade show shadow-sm border-0 mb-3" role="alert">
+            <i class="bi bi-trash3-fill me-2"></i>
+            Pulizia KM completata per la carta <strong>{{ request.query_params.get('card', '') }}</strong>:
+            rimosse <strong>{{ request.query_params.get('removed_km') }}</strong> registrazioni dallo Storico KM e ricalcolati <strong>{{ request.query_params.get('recalc_vehicles', '0') }}</strong> contachilometri.
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Chiudi"></button>
+        </div>
+        {% endif %}
+
+        {% if request.query_params.get('error') %}
+        <div class="alert alert-danger alert-dismissible fade show shadow-sm border-0 mb-3" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-2"></i>
+            Operazione non consentita ({{ request.query_params.get('error') }}).
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Chiudi"></button>
+        </div>
+        {% endif %}
+
+        <!-- Header -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+            <div class="d-flex align-items-center gap-2">
+                <h2 class="mb-0 fw-bold text-dark">
+                    <i class="bi bi-credit-card-2-front-fill text-danger me-2"></i>Carte Carburante
+                </h2>
+                <span class="badge bg-secondary-subtle text-secondary border rounded-pill px-3 py-2">
+                    {{ cards|length }} carte visualizzate
+                </span>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <a href="/admin/automezzi/rifornimenti" class="btn btn-outline-primary px-3 py-2 fw-semibold">
+                    <i class="bi bi-fuel-pump-fill me-1"></i> Registro Rifornimenti
+                </a>
+                <a href="/admin/automezzi/analisi-km" class="btn btn-outline-secondary px-3 py-2 fw-semibold">
+                    <i class="bi bi-graph-up-arrow me-1"></i> Analisi Utilizzo KM
+                </a>
+            </div>
+        </div>
+
+        <!-- KPI Cards -->
+        <div class="row g-3 mb-4">
+            <div class="col-md-3">
+                <div class="p-3 kpi-card shadow-sm h-100">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="text-muted small fw-bold text-uppercase">Carte Utilizzate</span>
+                        <div class="bg-primary-subtle text-primary p-2 rounded-circle"><i class="bi bi-credit-card-2-front"></i></div>
+                    </div>
+                    <div class="fs-3 fw-bold text-dark">{{ kpi.totale_carte }}</div>
+                    <small class="text-muted">Carte distinte rilevate nei rifornimenti</small>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="p-3 kpi-card shadow-sm h-100">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="text-muted small fw-bold text-uppercase">Carte con Anomalie KM</span>
+                        <div class="bg-danger-subtle text-danger p-2 rounded-circle"><i class="bi bi-exclamation-triangle-fill"></i></div>
+                    </div>
+                    <div class="fs-3 fw-bold {{ 'text-danger' if kpi.carte_con_anomalie > 0 else 'text-success' }}">{{ kpi.carte_con_anomalie }}</div>
+                    <small class="text-muted">{{ kpi.totale_anomalie }} regressioni KM complessive</small>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="p-3 kpi-card shadow-sm h-100">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="text-muted small fw-bold text-uppercase">Carte Escluse dai KM</span>
+                        <div class="bg-warning-subtle text-warning p-2 rounded-circle"><i class="bi bi-slash-circle-fill"></i></div>
+                    </div>
+                    <div class="fs-3 fw-bold text-dark">{{ kpi.carte_escluse }}</div>
+                    <small class="text-muted">Non aggiornano i contachilometri</small>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="p-3 kpi-card shadow-sm h-100">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="text-muted small fw-bold text-uppercase">Rifornimenti con Carta</span>
+                        <div class="bg-info-subtle text-info p-2 rounded-circle"><i class="bi bi-receipt"></i></div>
+                    </div>
+                    <div class="fs-3 fw-bold text-dark">{{ kpi.totale_rifornimenti }}</div>
+                    <small class="text-muted">Operazioni complessive analizzate</small>
+                </div>
+            </div>
+        </div>
+
+        <!-- Filtri -->
+        <div class="card border-0 shadow-sm rounded-3 mb-4">
+            <div class="card-body p-3">
+                <form method="GET" action="/admin/automezzi/carte-carburante" class="row g-2 align-items-end">
+                    <div class="col-md-3">
+                        <label class="form-label text-muted small fw-semibold mb-1">Cerca Carta / Targa / Note</label>
+                        <input type="text" name="q" class="form-control form-control-sm" placeholder="PAN carta, targa, modello, note..." value="{{ filters.q }}">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label text-muted small fw-semibold mb-1">Sequenzialità KM</label>
+                        <select name="stato_anomalie" class="form-select form-select-sm">
+                            <option value="">Tutte</option>
+                            <option value="anomalie" {% if filters.stato_anomalie == 'anomalie' %}selected{% endif %}>Solo con anomalie KM</option>
+                            <option value="ok" {% if filters.stato_anomalie == 'ok' %}selected{% endif %}>Solo sequenziali (OK)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label text-muted small fw-semibold mb-1">Stato Registrazione KM</label>
+                        <select name="stato_km" class="form-select form-select-sm">
+                            <option value="">Tutte</option>
+                            <option value="valida" {% if filters.stato_km == 'valida' %}selected{% endif %}>Valide</option>
+                            <option value="esclusa" {% if filters.stato_km == 'esclusa' %}selected{% endif %}>Escluse dai KM</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label text-muted small fw-semibold mb-1">Servizio</label>
+                        <select name="tipo_servizio" class="form-select form-select-sm">
+                            <option value="">Tutti i servizi</option>
+                            {% for s in opt_servizi %}
+                            <option value="{{ s }}" {% if filters.tipo_servizio == s %}selected{% endif %}>{{ s }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-3 d-flex gap-2">
+                        <button type="submit" class="btn btn-sm btn-primary w-100 fw-bold">
+                            <i class="bi bi-funnel me-1"></i> Filtra
+                        </button>
+                        <a href="/admin/automezzi/carte-carburante" class="btn btn-sm btn-outline-secondary w-100">
+                            <i class="bi bi-x-circle me-1"></i> Reset
+                        </a>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Tabella Carte Carburante -->
+        <div class="table-container">
+            <div class="table-responsive">
+                <table class="table table-hover table-sm custom-table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Carta (PAN)</th>
+                            <th>Targa Associata</th>
+                            <th class="text-center">Rifornimenti</th>
+                            <th class="text-end">Litri / Spesa</th>
+                            <th>Periodo Utilizzo</th>
+                            <th class="text-end">Ultimo KM</th>
+                            <th>Sequenzialità KM</th>
+                            <th>Stato KM & Note</th>
+                            <th class="text-end">Azioni</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% if not cards %}
+                        <tr>
+                            <td colspan="9" class="text-center py-5 text-muted">
+                                <i class="bi bi-credit-card fs-2 d-block mb-2"></i>
+                                Nessuna carta carburante trovata con i filtri selezionati.
+                            </td>
+                        </tr>
+                        {% endif %}
+
+                        {% for c in cards %}
+                        <tr class="{% if c.escludi_km %}row-esclusa{% elif c.anomalie_count > 0 %}row-anomalia{% endif %}">
+                            <td>
+                                <div class="fw-bold text-dark pan-badge">{{ c.pan_carta }}</div>
+                                {% if c.servizi %}
+                                <div class="mt-1 d-flex flex-wrap gap-1">
+                                    {% for srv in c.servizi %}
+                                    <span class="badge bg-light text-secondary border" style="font-size: 0.7rem;">{{ srv }}</span>
+                                    {% endfor %}
+                                </div>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if c.targhe_info %}
+                                    {% for t in c.targhe_info %}
+                                    <div class="mb-1">
+                                        <span class="badge bg-dark text-white">{{ t.targa }}</span>
+                                        {% if c.targhe_info|length > 1 %}
+                                        <span class="text-muted small">({{ t.count }} rif.)</span>
+                                        {% endif %}
+                                        {% if t.modello %}
+                                        <div class="small text-muted">{{ t.modello }}{% if t.reparto_nome %} · {{ t.reparto_nome }}{% endif %}</div>
+                                        {% elif not t.automezzo_id %}
+                                        <div class="small text-warning-emphasis"><i class="bi bi-info-circle"></i> Non presente in parco</div>
+                                        {% endif %}
+                                    </div>
+                                    {% endfor %}
+                                {% else %}
+                                    <span class="text-muted fst-italic">Nessuna targa</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-center">
+                                <span class="fw-bold fs-6">{{ c.num_rifornimenti }}</span>
+                            </td>
+                            <td class="text-end text-nowrap">
+                                <div class="fw-semibold text-danger">{{ "{:,.2f}".format(c.litri_totali) }} L</div>
+                                <div class="small text-success fw-semibold">€ {{ "{:,.2f}".format(c.spesa_totale) }}</div>
+                            </td>
+                            <td class="text-nowrap">
+                                <div class="small"><span class="text-muted">Dal:</span> {{ c.prima_data or '-' }}</div>
+                                <div class="small"><span class="text-muted">Al:</span> <strong>{{ c.ultima_data or '-' }}</strong></div>
+                            </td>
+                            <td class="text-end text-nowrap">
+                                {% if c.ultimo_km > 0 %}
+                                <span class="fw-bold">{{ "{:,}".format(c.ultimo_km).replace(",", ".") }} km</span>
+                                {% else %}
+                                <span class="text-muted">-</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if c.anomalie_count > 0 %}
+                                <span class="badge bg-danger px-2 py-1">
+                                    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                                    {{ c.anomalie_count }} {{ 'anomalia' if c.anomalie_count == 1 else 'anomalie' }}
+                                </span>
+                                {% if c.anomalie_preview %}
+                                <div class="small text-danger mt-1">
+                                    {% set a0 = c.anomalie_preview[0] %}
+                                    {{ a0.data }}: {{ "{:,}".format(a0.prev_km).replace(",", ".") }} → {{ "{:,}".format(a0.km).replace(",", ".") }} km
+                                    {% if c.anomalie_count > 1 %} (+{{ c.anomalie_count - 1 }}){% endif %}
+                                </div>
+                                {% endif %}
+                                {% else %}
+                                <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1">
+                                    <i class="bi bi-check-circle-fill me-1"></i> Sequenziali
+                                </span>
+                                {% endif %}
+                            </td>
+                            <td style="max-width: 220px;">
+                                {% if c.escludi_km %}
+                                <span class="badge bg-warning text-dark px-2 py-1">
+                                    <i class="bi bi-slash-circle-fill me-1"></i> Esclusa dai KM
+                                </span>
+                                {% else %}
+                                <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1">
+                                    <i class="bi bi-speedometer2 me-1"></i> Valida per KM
+                                </span>
+                                {% endif %}
+                                {% if c.note %}
+                                <div class="small text-muted mt-1 text-truncate" title="{{ c.note }}">
+                                    <i class="bi bi-sticky me-1"></i>{{ c.note }}
+                                </div>
+                                {% endif %}
+                            </td>
+                            <td class="text-end text-nowrap">
+                                <div class="btn-group btn-group-sm" role="group">
+                                    <button type="button"
+                                            class="btn {{ 'btn-danger' if c.anomalie_count > 0 else 'btn-outline-primary' }}"
+                                            title="Apri dettaglio cronologico rifornimenti e anomalie"
+                                            onclick='openCardDetail({{ c.pan_carta | tojson }})'>
+                                        <i class="bi bi-list-check me-1"></i>Dettaglio
+                                    </button>
+                                    <a href="/admin/automezzi/rifornimenti?pan_carta={{ c.pan_carta | urlencode }}"
+                                       class="btn btn-outline-secondary"
+                                       title="Apri nel Registro Rifornimenti filtrato per questa carta">
+                                        <i class="bi bi-fuel-pump"></i>
+                                    </a>
+                                    <button type="button"
+                                            class="btn btn-outline-dark"
+                                            title="Imposta Valida / Esclusa dai KM e Note"
+                                            onclick='openCardStatusModal({{ c.pan_carta | tojson }}, {{ 1 if c.escludi_km else 0 }}, {{ c.note | tojson }})'>
+                                        <i class="bi bi-sliders"></i>
+                                    </button>
+                                </div>
+                                {% if c.escludi_km and c.km_storico_count > 0 %}
+                                <form method="POST" action="/admin/automezzi/carte-carburante/rimuovi-km" class="d-inline ms-1"
+                                      onsubmit="return confirm('Rimuovere dallo Storico KM le {{ c.km_storico_count }} registrazioni generate dalla carta {{ c.pan_carta }} e ricalcolare i contachilometri degli automezzi associati?')">
+                                    <input type="hidden" name="pan_carta" value="{{ c.pan_carta }}">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger" title="Rimuovi i {{ c.km_storico_count }} KM già registrati da questa carta nello storico e ricalcola km_attuali">
+                                        <i class="bi bi-trash3 me-1"></i>Pulisci KM ({{ c.km_storico_count }})
+                                    </button>
+                                </form>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Stato Carta (Valida / Esclusa + Note) -->
+    <div class="modal fade" id="cardStatusModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content border-0 shadow">
+                <form method="POST" action="/admin/automezzi/carte-carburante/stato">
+                    <div class="modal-header bg-dark text-white">
+                        <h5 class="modal-title fw-bold">
+                            <i class="bi bi-credit-card-2-front me-2"></i>Configura Carta Carburante
+                        </h5>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Chiudi"></button>
+                    </div>
+                    <div class="modal-body">
+                        <input type="hidden" name="pan_carta" id="statusPanInput">
+                        <div class="mb-3">
+                            <label class="form-label small text-muted fw-semibold">Carta PAN</label>
+                            <div id="statusPanDisplay" class="fw-bold fs-5 pan-badge text-dark"></div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Registrazione Chilometraggi (KM)</label>
+                            <select name="escludi_km" id="statusEscludiSelect" class="form-select">
+                                <option value="0">Valida — Usa i KM per aggiornare lo storico e il contachilometri</option>
+                                <option value="1">Esclusa — NON usare i KM per aggiornare lo storico o il contachilometri</option>
+                            </select>
+                            <div class="form-text">
+                                Se esclusa, i rifornimenti di questa carta continueranno a essere importati per spesa e litri, ma i loro KM verranno ignorati da importazioni Q8/Sogedi e da "Sincronizza KM".
+                            </div>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label fw-semibold">Note (facoltative)</label>
+                            <textarea name="note" id="statusNoteInput" class="form-control" rows="3" placeholder="Es. Carta promiscua, conducente inserisce km errati, carta sostituita..."></textarea>
+                        </div>
+                    </div>
+                    <div class="modal-footer bg-light">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annulla</button>
+                        <button type="submit" class="btn btn-primary fw-bold">
+                            <i class="bi bi-check-lg me-1"></i>Salva Stato
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Dettaglio Rifornimenti & Anomalie Carta -->
+    <div class="modal fade" id="cardDetailModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header bg-dark text-white">
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0">
+                            <i class="bi bi-list-check me-2"></i>Dettaglio Rifornimenti Carta <span id="detailPanTitle" class="pan-badge text-warning"></span>
+                        </h5>
+                        <small id="detailSubtitle" class="text-white-50"></small>
+                    </div>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Chiudi"></button>
+                </div>
+                <div class="modal-body p-3">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                        <div class="d-flex align-items-center gap-3">
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" id="detailOnlyAnomalies" onchange="renderDetailRows()">
+                                <label class="form-check-label fw-semibold small" for="detailOnlyAnomalies">Mostra solo righe con anomalia KM</label>
+                            </div>
+                            <span id="detailAnomBadge" class="badge bg-secondary"></span>
+                        </div>
+                        <a id="detailFullRegLink" href="#" class="btn btn-sm btn-outline-primary">
+                            <i class="bi bi-box-arrow-up-right me-1"></i>Apri nel Registro Rifornimenti
+                        </a>
+                    </div>
+
+                    <div id="detailAlert" class="alert d-none py-2 small mb-2"></div>
+
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover align-middle mb-0" style="font-size: 0.84rem;">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Data</th>
+                                    <th>Ora</th>
+                                    <th>Targa</th>
+                                    <th>Prodotto / Servizio</th>
+                                    <th class="text-end">Litri / €</th>
+                                    <th style="width: 150px;">KM Registrati</th>
+                                    <th>Esito Sequenza</th>
+                                    <th class="text-end">Salva</th>
+                                </tr>
+                            </thead>
+                            <tbody id="detailTableBody">
+                                <tr><td colspan="8" class="text-center py-4 text-muted">Caricamento...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light justify-content-between">
+                    <small class="text-muted">
+                        <i class="bi bi-info-circle me-1"></i>Le correzioni ai KM aggiornano immediatamente il rifornimento e ricalcolano la sequenzialità della carta.
+                    </small>
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" onclick="if(detailModified){ location.reload(); }">Chiudi</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        let currentDetailData = null;
+        let currentDetailPan = "";
+        let detailModified = false;
+
+        function openCardStatusModal(pan, escludiKm, note) {
+            document.getElementById("statusPanInput").value = pan;
+            document.getElementById("statusPanDisplay").textContent = pan;
+            document.getElementById("statusEscludiSelect").value = String(escludiKm ? 1 : 0);
+            document.getElementById("statusNoteInput").value = note || "";
+            const modal = new bootstrap.Modal(document.getElementById("cardStatusModal"));
+            modal.show();
+        }
+
+        async function openCardDetail(pan) {
+            currentDetailPan = pan;
+            detailModified = false;
+            document.getElementById("detailPanTitle").textContent = pan;
+            document.getElementById("detailSubtitle").textContent = "Caricamento sequenza cronologica...";
+            document.getElementById("detailOnlyAnomalies").checked = false;
+            document.getElementById("detailFullRegLink").href = "/admin/automezzi/rifornimenti?pan_carta=" + encodeURIComponent(pan);
+            document.getElementById("detailAlert").className = "alert d-none py-2 small mb-2";
+            document.getElementById("detailTableBody").innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted"><div class="spinner-border spinner-border-sm me-2"></div>Caricamento...</td></tr>';
+
+            const modalEl = document.getElementById("cardDetailModal");
+            const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+            modal.show();
+
+            await reloadCardDetail();
+        }
+
+        async function reloadCardDetail() {
+            try {
+                const resp = await fetch("/admin/automezzi/carte-carburante/dettaglio?pan_carta=" + encodeURIComponent(currentDetailPan));
+                const data = await resp.json();
+                if (!resp.ok) {
+                    document.getElementById("detailTableBody").innerHTML = `<tr><td colspan="8" class="text-center text-danger py-4">${escapeHtml(data.error || "Errore nel caricamento")}</td></tr>`;
+                    return;
+                }
+                currentDetailData = data;
+                const tot = (data.rifornimenti || []).length;
+                const anom = data.anomalie_count || 0;
+                document.getElementById("detailSubtitle").textContent =
+                    `${tot} rifornimenti in ordine cronologico · Stato: ${data.escludi_km ? "Esclusa dai KM" : "Valida per KM"}`;
+                const badge = document.getElementById("detailAnomBadge");
+                if (anom > 0) {
+                    badge.className = "badge bg-danger";
+                    badge.textContent = `${anom} ${anom === 1 ? "anomalia KM" : "anomalie KM"}`;
+                } else {
+                    badge.className = "badge bg-success";
+                    badge.textContent = "Tutti i KM sono sequenziali";
+                }
+                renderDetailRows();
+            } catch (e) {
+                document.getElementById("detailTableBody").innerHTML = `<tr><td colspan="8" class="text-center text-danger py-4">Errore di rete nel recupero dei rifornimenti.</td></tr>`;
+            }
+        }
+
+        function escapeHtml(s) {
+            return String(s ?? "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+
+        function renderDetailRows() {
+            const tbody = document.getElementById("detailTableBody");
+            if (!currentDetailData || !currentDetailData.rifornimenti || currentDetailData.rifornimenti.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">Nessun rifornimento registrato per questa carta.</td></tr>';
+                return;
+            }
+            const onlyAnom = document.getElementById("detailOnlyAnomalies").checked;
+            const rows = onlyAnom
+                ? currentDetailData.rifornimenti.filter(x => x.is_anomalia)
+                : currentDetailData.rifornimenti;
+
+            if (rows.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-success"><i class="bi bi-check-circle me-1"></i>Nessuna anomalia KM presente su questa carta.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = rows.map(item => {
+                const trClass = item.is_anomalia ? "table-danger" : "";
+                let esitoHtml = '<span class="badge bg-success-subtle text-success border border-success-subtle">OK</span>';
+                if (item.km < 10) {
+                    esitoHtml = '<span class="badge bg-light text-muted border">KM non inserito</span>';
+                } else if (item.is_anomalia) {
+                    esitoHtml = `<span class="badge bg-danger"><i class="bi bi-arrow-down-right me-1"></i>Regressione (${item.delta_km} km)</span>
+                        <div class="small text-danger mt-1">Prec: ${Number(item.prev_km).toLocaleString("it-IT")} km (${escapeHtml(item.prev_data)})</div>`;
+                }
+
+                return `
+                <tr class="${trClass}" id="rif-row-${item.rifornimento_id}">
+                    <td><input type="text" class="form-control form-control-sm" id="edit-data-${item.rifornimento_id}" value="${escapeHtml(item.data)}" style="width: 105px;"></td>
+                    <td><input type="text" class="form-control form-control-sm" id="edit-ora-${item.rifornimento_id}" value="${escapeHtml(item.ora)}" style="width: 78px;"></td>
+                    <td><input type="text" class="form-control form-control-sm text-uppercase fw-bold" id="edit-targa-${item.rifornimento_id}" value="${escapeHtml(item.targa)}" style="width: 95px;"></td>
+                    <td>
+                        <div class="fw-semibold">${escapeHtml(item.prodotto || "-")}</div>
+                        <small class="text-muted">${escapeHtml(item.tipo_servizio || "")}${item.citta ? " · " + escapeHtml(item.citta) : ""}</small>
+                    </td>
+                    <td class="text-end text-nowrap">
+                        <div>${Number(item.volume || 0).toFixed(2)} L</div>
+                        <small class="text-success fw-semibold">€ ${Number(item.importo || 0).toFixed(2)}</small>
+                    </td>
+                    <td>
+                        <input type="number" min="0" class="form-control form-control-sm fw-bold ${item.is_anomalia ? "border-danger text-danger" : ""}" id="edit-km-${item.rifornimento_id}" value="${item.km}">
+                    </td>
+                    <td>${esitoHtml}</td>
+                    <td class="text-end">
+                        <button type="button" class="btn btn-sm btn-primary" onclick="saveRifCorrection(${item.rifornimento_id})" title="Salva correzione">
+                            <i class="bi bi-floppy"></i>
+                        </button>
+                    </td>
+                </tr>`;
+            }).join("");
+        }
+
+        async function saveRifCorrection(rifId) {
+            const kmVal = document.getElementById(`edit-km-${rifId}`).value;
+            const dataVal = document.getElementById(`edit-data-${rifId}`).value;
+            const oraVal = document.getElementById(`edit-ora-${rifId}`).value;
+            const targaVal = document.getElementById(`edit-targa-${rifId}`).value;
+
+            const fd = new FormData();
+            fd.append("km", kmVal);
+            fd.append("data", dataVal);
+            fd.append("ora", oraVal);
+            fd.append("targa", targaVal);
+
+            const alertEl = document.getElementById("detailAlert");
+            try {
+                const resp = await fetch(`/admin/automezzi/carte-carburante/correggi-rifornimento/${rifId}`, {
+                    method: "POST",
+                    body: fd,
+                });
+                const res = await resp.json();
+                if (!resp.ok || !res.ok) {
+                    alertEl.className = "alert alert-danger py-2 small mb-2";
+                    alertEl.textContent = res.error || "Errore durante il salvataggio della correzione.";
+                    return;
+                }
+                detailModified = true;
+                alertEl.className = "alert alert-success py-2 small mb-2";
+                alertEl.textContent = `Rifornimento #${rifId} aggiornato correttamente (KM: ${res.km}). Sequenza ricalcolata.`;
+                await reloadCardDetail();
+            } catch (e) {
+                alertEl.className = "alert alert-danger py-2 small mb-2";
+                alertEl.textContent = "Errore di connessione durante il salvataggio.";
+            }
+        }
+    </script>
+</body>
+
+</html>
