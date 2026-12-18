@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="it">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Registro Storico KM — {{ veicolo.targa or 'Automezzo' }} — {{ cfg.app_title }}</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Outfit', sans-serif;
+      background-color: #f8fafc;
+      color: #1e293b;
+    }
+    .card-clean {
+      border-radius: 14px;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    }
+  </style>
+</head>
+
+<body class="d-flex flex-column min-vh-100">
+  {% include 'navbar.html' %}
+
+  <div class="container py-4 flex-grow-1" style="max-width: 1120px;">
+
+    <!-- Header & Breadcrumb -->
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
+      <div>
+        <nav aria-label="breadcrumb">
+          <ol class="breadcrumb small mb-1">
+            <li class="breadcrumb-item"><a href="/admin/automezzi" class="text-decoration-none">Parco Automezzi</a></li>
+            <li class="breadcrumb-item active" aria-current="page">Registro Storico KM</li>
+          </ol>
+        </nav>
+        <h1 class="h3 fw-bold mb-1 d-flex align-items-center gap-2 flex-wrap">
+          <i class="bi bi-speedometer2 text-primary"></i>
+          <span>Registro Storico KM</span>
+          {% if veicolo.targa %}
+          <span class="badge bg-dark text-warning font-monospace fs-6">{{ veicolo.targa }}</span>
+          {% endif %}
+        </h1>
+        <p class="text-muted small mb-0">
+          <strong>{{ veicolo.marca_nome or '' }} {{ veicolo.modello or '' }}</strong>
+          {% if veicolo.reparto_nome %} &bull; Struttura: <strong>{{ veicolo.reparto_nome }}</strong>{% endif %}
+          {% if veicolo.sede_nome %} &bull; Sede: <strong>{{ veicolo.sede_nome }}</strong>{% endif %}
+        </p>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <a href="/admin/automezzi/dislocazioni" class="btn btn-outline-secondary btn-sm">
+          <i class="bi bi-arrow-left me-1"></i> Torna a Dislocazioni
+        </a>
+        <a href="/admin/automezzi" class="btn btn-outline-primary btn-sm">
+          <i class="bi bi-car-front me-1"></i> Parco Automezzi
+        </a>
+      </div>
+    </div>
+
+    {% if request.query_params.get('error') %}
+    <div class="alert alert-danger alert-dismissible fade show shadow-sm border-start border-danger border-4 mb-4" role="alert">
+      <i class="bi bi-exclamation-octagon-fill me-2"></i>
+      <strong>Errore:</strong> {{ request.query_params.get('error') }}
+      <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Chiudi"></button>
+    </div>
+    {% endif %}
+
+    <!-- KPI Riassuntivi -->
+    <div class="row g-3 mb-4">
+      <div class="col-12 col-sm-4">
+        <div class="card card-clean bg-white p-3 h-100">
+          <div class="small text-muted fw-semibold text-uppercase">Chilometraggio Attuale</div>
+          <div class="fs-3 fw-bold text-primary mt-1">
+            {{ "{:,}".format(veicolo.km_attuali or 0).replace(",", ".") }} <span class="fs-6 fw-normal text-muted">km</span>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-sm-4">
+        <div class="card card-clean bg-white p-3 h-100">
+          <div class="small text-muted fw-semibold text-uppercase">Rilevazioni Registrate</div>
+          <div class="fs-3 fw-bold text-dark mt-1">{{ registro|length }}</div>
+        </div>
+      </div>
+      <div class="col-12 col-sm-4">
+        <div class="card card-clean bg-white p-3 h-100">
+          <div class="small text-muted fw-semibold text-uppercase">Ultima Rilevazione</div>
+          <div class="fs-5 fw-bold text-success mt-2">
+            {% if registro %}
+              {{ registro[0].data_registrazione or '—' }}
+            {% else %}
+              Nessuna
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-4">
+      <!-- Tabella Storico KM -->
+      <div class="col-12 col-lg-8">
+        <div class="card card-clean bg-white overflow-hidden">
+          <div class="card-header bg-white py-3 px-4 border-bottom d-flex justify-content-between align-items-center">
+            <h2 class="h6 fw-bold mb-0 text-dark">
+              <i class="bi bi-clock-history text-primary me-1"></i> Cronologia Rilevazioni Chilometriche
+            </h2>
+            <span class="badge bg-primary-subtle text-primary border border-primary-subtle">{{ registro|length }} voci</span>
+          </div>
+          <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+              <thead class="table-light small text-uppercase text-muted">
+                <tr>
+                  <th class="ps-4">Data</th>
+                  <th class="text-end">Chilometri</th>
+                  <th>Sorgente</th>
+                  <th>Operatore</th>
+                  <th>Note</th>
+                  <th class="text-end pe-4">Azioni</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for rec in registro %}
+                <tr id="row-km-{{ rec.registro_km_id }}">
+                  <td class="ps-4 fw-semibold text-nowrap">
+                    <span class="badge bg-light text-dark border">{{ rec.data_registrazione or '—' }}</span>
+                  </td>
+                  <td class="text-end fw-bold text-primary text-nowrap">
+                    {{ "{:,}".format(rec.km or 0).replace(",", ".") }} km
+                  </td>
+                  <td>
+                    {% set sorg = (rec.sorgente or 'Manuale') %}
+                    {% if 'riforn' in sorg|lower %}
+                    <span class="badge bg-warning-subtle text-dark border border-warning-subtle">{{ sorg }}</span>
+                    {% elif 'viagg' in sorg|lower or 'carpool' in sorg|lower %}
+                    <span class="badge bg-success-subtle text-success border border-success-subtle">{{ sorg }}</span>
+                    {% elif 'manut' in sorg|lower %}
+                    <span class="badge bg-info-subtle text-info border border-info-subtle">{{ sorg }}</span>
+                    {% else %}
+                    <span class="badge bg-secondary-subtle text-secondary border">{{ sorg }}</span>
+                    {% endif %}
+                  </td>
+                  <td class="small text-dark">
+                    {{ rec.operatore_nome or rec.operatore_username or '—' }}
+                  </td>
+                  <td class="small text-muted">
+                    {{ rec.note or '—' }}
+                  </td>
+                  <td class="text-end pe-4">
+                    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2"
+                      title="Elimina rilevazione"
+                      onclick="eliminaRegistroKm({{ rec.registro_km_id }})">
+                      <i class="bi bi-trash"></i>
+                    </button>
+                  </td>
+                </tr>
+                {% else %}
+                <tr>
+                  <td colspan="6" class="text-center py-5 text-muted">
+                    <i class="bi bi-speedometer2 fs-2 d-block mb-2 text-secondary"></i>
+                    Nessuna rilevazione chilometrica presente nel registro storico per questo veicolo.
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Form Nuova Rilevazione KM -->
+      <div class="col-12 col-lg-4">
+        <div class="card card-clean bg-white p-4">
+          <h2 class="h6 fw-bold mb-3 d-flex align-items-center gap-2">
+            <i class="bi bi-plus-circle-fill text-success"></i> Nuova Rilevazione KM
+          </h2>
+          <form method="post" action="/admin/automezzi/registro-km/{{ veicolo.automezzo_id }}">
+            <div class="mb-3">
+              <label for="kmInput" class="form-label small fw-bold">Chilometraggio rilevato <span class="text-danger">*</span></label>
+              <input type="number" id="kmInput" name="km" class="form-control"
+                min="{{ (veicolo.km_attuali or 0) + 1 }}"
+                placeholder="Maggiore di {{ veicolo.km_attuali or 0 }}" required>
+              <div class="form-text small">Deve essere maggiore del valore attuale ({{ veicolo.km_attuali or 0 }} km).</div>
+            </div>
+            <div class="mb-3">
+              <label for="dataRegInput" class="form-label small fw-bold">Data Rilevazione</label>
+              <input type="date" id="dataRegInput" name="data_registrazione" class="form-control" value="{{ today_str }}">
+            </div>
+            <div class="mb-3">
+              <label for="sorgenteInput" class="form-label small fw-bold">Sorgente</label>
+              <select id="sorgenteInput" name="sorgente" class="form-select">
+                <option value="Manuale" selected>Manuale</option>
+                <option value="Controllo Fleet Manager">Controllo Fleet Manager</option>
+                <option value="Manutenzione">Manutenzione</option>
+                <option value="Rifornimento">Rifornimento</option>
+              </select>
+            </div>
+            <div class="mb-3">
+              <label for="noteInput" class="form-label small fw-bold">Note <span class="text-muted fw-normal">(facoltativo)</span></label>
+              <textarea id="noteInput" name="note" class="form-control" rows="2" placeholder="Eventuali annotazioni..."></textarea>
+            </div>
+            <button type="submit" class="btn btn-primary w-100 fw-bold">
+              <i class="bi bi-check-lg me-1"></i> Registra Chilometraggio
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    async function eliminaRegistroKm(recordId) {
+      if (!confirm('Eliminare questa rilevazione chilometrica? Il chilometraggio attuale del veicolo verrà ricalcolato automaticamente.')) {
+        return;
+      }
+      try {
+        const res = await fetch(`/admin/automezzi/registro-km/elimina/${recordId}`, { method: 'POST' });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          window.location.reload();
+        } else {
+          alert(data.error || 'Errore durante l\'eliminazione.');
+        }
+      } catch (e) {
+        alert('Errore di connessione durante l\'eliminazione.');
+      }
+    }
+  </script>
+</body>
+
+</html>

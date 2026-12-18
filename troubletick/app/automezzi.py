@@ -1384,33 +1384,74 @@ async def edit_vehicle(
     return RedirectResponse(url="/admin/automezzi/dislocazioni", status_code=303)
 
 @router.get("/admin/automezzi/registro-km/{automezzo_id}")
-def get_registro_km_automezzo(automezzo_id: int, r: Request):
+def get_registro_km_automezzo(automezzo_id: int, r: Request, format: str = Query(None)):
+    wants_json = (
+        (format and format.lower() == "json")
+        or ("application/json" in (r.headers.get("accept") or "").lower() and "text/html" not in (r.headers.get("accept") or "").lower())
+        or (r.headers.get("x-requested-with") or "").lower() == "xmlhttprequest"
+    )
+
     if "user" not in r.session:
-        return JSONResponse({"error": "Non autorizzato"}, status_code=401)
+        return JSONResponse({"error": "Non autorizzato"}, status_code=401) if wants_json else RedirectResponse(url="/login", status_code=303)
     user = r.session.get("user")
     if user.get("ruolo") not in ("admin", "fleet_manager", "global_fleet_manager"):
-        return JSONResponse({"error": "Non autorizzato"}, status_code=403)
+        return JSONResponse({"error": "Non autorizzato"}, status_code=403) if wants_json else RedirectResponse(url="/", status_code=303)
+
+    is_sqlite = (str(DB_DRIVER or "").lower() == "sqlite")
+    op_name_expr = (
+        "TRIM(COALESCE(u.nome, '') || ' ' || COALESCE(u.cognome, ''))"
+        if is_sqlite else
+        "TRIM(CONCAT(COALESCE(u.nome, ''), ' ', COALESCE(u.cognome, '')))"
+    )
 
     with engine.connect() as conn:
-        records = conn.execute(text("""
+        v = conn.execute(text("""
+            SELECT a.automezzo_id, a.targa, a.modello, a.km_attuali, a.reparto_assegnato_id,
+                   m.nome as marca_nome,
+                   r.nome as reparto_nome,
+                   COALESCE(s_att.nome, s_ass.nome, '') as sede_nome
+            FROM automezzi a
+            JOIN marche_automezzi m ON a.marca_id = m.marca_id
+            LEFT JOIN reparti r ON a.reparto_assegnato_id = r.reparto_id
+            LEFT JOIN sedi s_ass ON a.sede_assegnata_id = s_ass.sede_id
+            LEFT JOIN sedi s_att ON a.sede_attuale_id = s_att.sede_id
+            WHERE a.automezzo_id = :aid
+        """), {"aid": automezzo_id}).mappings().first()
+
+        if not v:
+            return JSONResponse({"error": "Automezzo non trovato"}, status_code=404) if wants_json else RedirectResponse(url="/admin/automezzi", status_code=303)
+
+        # Se fleet_manager, limita ai soli veicoli della propria struttura
+        if user.get("ruolo") == "fleet_manager":
+            user_rep_id = conn.execute(text("SELECT reparto_id FROM users WHERE user_id = :uid"), {"uid": user.get("id")}).scalar()
+            if user_rep_id is None or v["reparto_assegnato_id"] != user_rep_id:
+                return JSONResponse({"error": "Non autorizzato per questo automezzo"}, status_code=403) if wants_json else RedirectResponse(url="/admin/automezzi", status_code=303)
+
+        records = conn.execute(text(f"""
             SELECT r.registro_km_id, r.automezzo_id, r.data_registrazione, r.km, r.sorgente, r.note, r.created_at,
-                   u.nome || ' ' || u.cognome AS operatore_nome, u.username AS operatore_username
+                   NULLIF({op_name_expr}, '') AS operatore_nome, u.username AS operatore_username
             FROM registro_km_automezzi r
             LEFT JOIN users u ON r.user_id = u.user_id
             WHERE r.automezzo_id = :aid
             ORDER BY r.data_registrazione DESC, r.registro_km_id DESC
         """), {"aid": automezzo_id}).mappings().all()
 
-        v = conn.execute(text("""
-            SELECT a.automezzo_id, a.targa, a.modello, a.km_attuali, m.nome as marca_nome
-            FROM automezzi a
-            JOIN marche_automezzi m ON a.marca_id = m.marca_id
-            WHERE a.automezzo_id = :aid
-        """), {"aid": automezzo_id}).mappings().first()
+    veicolo_dict = dict(v)
+    registro_list = [dict(rec) for rec in records]
 
-    return JSONResponse({
-        "veicolo": dict(v) if v else {},
-        "registro": [dict(rec) for rec in records]
+    if wants_json:
+        return JSONResponse({
+            "veicolo": veicolo_dict,
+            "registro": registro_list
+        })
+
+    return templates.TemplateResponse(r, "admin_automezzi_registro_km.html", {
+        "request": r,
+        "cfg": CFG,
+        "user": user,
+        "veicolo": veicolo_dict,
+        "registro": registro_list,
+        "today_str": datetime.date.today().isoformat()
     })
 
 
